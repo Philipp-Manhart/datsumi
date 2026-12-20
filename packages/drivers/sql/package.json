@@ -19,13 +19,13 @@
     "@libsql/client": "0.18.0",
     "@tursodatabase/serverless": "1.4.1",
     "mysql2": "3.24.6",
-    "oracledb": "26.0.0",
+    "oracledb": "26.1.0",
     "pg": "8.23.1",
     "tedious": "20.6.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.2",
-    "@types/oracledb": "26.0.1",
+    "@types/oracledb": "26.1.0",
     "@types/pg": "^8.15.6",
     "esbuild": "^0.28.2"
   }
