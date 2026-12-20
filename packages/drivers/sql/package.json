@@ -24,7 +24,7 @@
     "tedious": "20.6.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.2",
+    "@types/node": "^26.6.12",
     "@types/oracledb": "26.0.1",
     "@types/pg": "^8.15.6",
     "esbuild": "^0.28.2"
