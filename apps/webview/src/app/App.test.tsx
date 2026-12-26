@@ -69,6 +69,51 @@ describe("results panel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(screen.getByText("customer101@example.com")).toBeVisible();
   });
+  it("moves from the last loaded row to the next page with the keyboard", () => {
+    const postMessage = vi.fn<(message: WebviewRequest) => void>();
+    const firstPage: WebviewResponse = {
+      ...state,
+      page: { offset: 0, limit: 2, hasMore: true, totalRows: 4 },
+      result: { kind: "table", columns: ["id"], rows: [[1], [2]] },
+    };
+    render(<App postMessage={postMessage} />);
+    receive(firstPage);
+    const grid = screen.getByRole("grid", { name: "Query result rows" });
+    const activeCell = () =>
+      document.getElementById(grid.getAttribute("aria-activedescendant") ?? "");
+    grid.focus();
+    postMessage.mockClear();
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(activeCell()).toHaveAccessibleName("id: 2");
+    for (const key of ["shiftKey", "ctrlKey", "metaKey", "altKey"]) {
+      fireEvent.keyDown(grid, { key: "ArrowDown", [key]: true });
+    }
+    expect(postMessage).not.toHaveBeenCalled();
+
+    receive({ ...firstPage, busy: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(postMessage).not.toHaveBeenCalled();
+
+    receive(firstPage);
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(postMessage).toHaveBeenCalledTimes(1);
+    expect(postMessage).toHaveBeenCalledWith({ type: "table/page", offset: 2, limit: 2 });
+
+    receive({
+      ...firstPage,
+      page: { offset: 2, limit: 2, hasMore: false, totalRows: 4 },
+      result: { kind: "table", columns: ["id"], rows: [[3], [4]] },
+    });
+    expect(grid).toHaveFocus();
+    expect(activeCell()).toHaveAccessibleName("id: 3");
+    expect(activeCell()?.closest("tr")).toHaveAttribute("aria-rowindex", "4");
+
+    postMessage.mockClear();
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(activeCell()).toHaveAccessibleName("id: 4");
+  });
 });
 
 describe("query result tabs and sorting", () => {
@@ -316,6 +361,12 @@ describe("database workbench interactions", () => {
     fireEvent.change(screen.getByLabelText("name value"), { target: { value: "Updated" } });
     fireEvent.click(screen.getByRole("button", { name: "Stage row" }));
     expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    postMessage.mockClear();
+    const grid = screen.getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(postMessage).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Commit changes" })).toBeDisabled();
     expect(screen.queryByText(/Running query/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Review SQL" }));

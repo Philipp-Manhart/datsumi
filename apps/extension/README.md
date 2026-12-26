@@ -33,6 +33,8 @@ Neon and Supabase use PostgreSQL connection presets. Check [driver capabilities 
 
 Get table and column suggestions from the active connection, format SQL and inspect SQLite or PostgreSQL query plans. Search captured rows, open the JSON inspector or compare two result tabs. In the grid, **Ctrl/Cmd+A** then **Ctrl/Cmd+C** copies all captured pages as TSV. Use **Ctrl/Cmd+Shift+A** to include headers.
 
+Press **Down Arrow** on the last row to move to the first cell of the next page when **Next** is available. **Shift+Down Arrow** extends the selection within the current page.
+
 [See the SQL editor and results grid](media/query-results.png)
 
 ## Edit table rows and review the SQL

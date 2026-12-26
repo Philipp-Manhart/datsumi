@@ -49,11 +49,13 @@ export function DataGrid({
   state,
   request: postRequest,
   onDirty,
+  onNextPage,
 }: {
   table: Table;
   state: WebviewResponse;
   request: (message: WebviewRequest) => void;
   onDirty: (dirty: boolean) => void;
+  onNextPage: (() => void) | undefined;
 }) {
   const request = (message: WebviewRequest) =>
     postRequest(
@@ -827,6 +829,17 @@ export function DataGrid({
                 row = modifier ? 0 : row - 1;
                 break;
               case "ArrowDown":
+                if (
+                  row === table.rows.length - 1 &&
+                  onNextPage &&
+                  !modifier &&
+                  !event.shiftKey &&
+                  !event.altKey
+                ) {
+                  event.preventDefault();
+                  onNextPage();
+                  return;
+                }
                 row = modifier ? table.rows.length - 1 : row + 1;
                 break;
               case "ArrowLeft":
