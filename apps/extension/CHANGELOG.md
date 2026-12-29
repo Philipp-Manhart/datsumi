@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0 — 2026-12-29
+
+- Add Explorer file opening, opt-in .env/Docker import and Open VSX publishing.
+- Add Markdown/SQL INSERT/JSON row copy and opt-in read-only AI agent tools.
+- Isolate agent queries in read-only SQLite workers and correct clipboard and Docker handling.
+
 ## 0.2.0 — 2026-12-29
 
 - Document what to check when a query returns no rows (#10).
