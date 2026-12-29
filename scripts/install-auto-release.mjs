@@ -48,6 +48,7 @@ Type=oneshot
 TimeoutStartSec=45min
 WorkingDirectory=${root}
 Environment=DATSUMI_RELEASE_DEBOUNCE_SECONDS=600
+Environment=DATSUMI_SKIP_MARKETPLACE_UPLOAD=1
 ExecStart=/usr/bin/flock -n ${lockPath} ${nodePath} ${join(root, "scripts/auto-release.mjs")}
 `;
 

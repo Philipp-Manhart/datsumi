@@ -1,0 +1,73 @@
+name: Publish to VS Code Marketplace
+
+# Publish-only workflow. All tests, audits and VSIX builds run locally on the maintainer's machine.
+# This workflow only downloads the verified VSIX from a published GitHub Release, verifies its
+# SHA-256 digest, and uploads it via Visual Studio Marketplace Trusted Publishing (OIDC).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Stable release tag to publish (e.g. v0.2.0)
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-marketplace-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish verified VSIX to Marketplace
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Resolve and validate release tag
+        id: release
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Expected stable release tag matching vX.Y.Z, got: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify GitHub Release VSIX
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          mkdir -p release-artifact
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "datsumi-${VERSION}.vsix" \
+            --pattern "datsumi-${VERSION}.vsix.sha256" \
+            --dir release-artifact
+          cd release-artifact
+          sha256sum -c "datsumi-${VERSION}.vsix.sha256"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Publish to Visual Studio Marketplace via Trusted Publishing (OIDC)
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          npx --yes @vscode/vsce@4.1.1 publish \
+            --oidc \
+            --packagePath "release-artifact/datsumi-${VERSION}.vsix" \
+            --skip-duplicate

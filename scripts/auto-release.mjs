@@ -407,7 +407,9 @@ async function main() {
 
     notify(
       `Datsumi ${nextVersion} published`,
-      `GitHub release ${tag} verified and submitted to VS Code Marketplace.`,
+      process.env.DATSUMI_SKIP_MARKETPLACE_UPLOAD === "1"
+        ? `GitHub release ${tag} verified. Marketplace Trusted Publishing workflow triggered.`
+        : `GitHub release ${tag} verified and submitted to VS Code Marketplace.`,
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

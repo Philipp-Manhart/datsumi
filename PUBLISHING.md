@@ -8,18 +8,21 @@ Only enable local automation on a trusted machine. It runs repository code with 
 
 ### Option A: Automatic release after merging PRs to `main` (recommended)
 
-Install the systemd user timer (`datsumi-release-watch.timer`). Every 2 minutes it checks `origin/main` in an isolated checkout at `~/.local/share/datsumi-release/checkout` (never modifying your working directory), batches rapid merges for 10 minutes, determines the next semantic version from conventional commit titles, runs the full local Linux release checks with token variables stripped, pushes the version commit and tag, publishes the GitHub release, submits the verified VSIX to the VS Code Marketplace via `@vscode/vsce`, and sends a desktop notification.
+Install the systemd user timer (`datsumi-release-watch.timer`). Every 2 minutes it checks `origin/main` in an isolated checkout at `~/.local/share/datsumi-release/checkout` (never modifying your working directory), batches rapid merges for 10 minutes, determines the next semantic version from conventional commit titles, runs the full local Linux release checks with token variables stripped, pushes the version commit and tag, publishes the verified GitHub Release, and sends a desktop notification.
 
-The Marketplace web **Upload** dialog is protected by Google reCAPTCHA, so unattended Marketplace uploads require official `vsce` CLI authentication rather than browser automation. Choose one of:
+When the GitHub Release is published, the publish-only workflow [publish-marketplace.yml](.github/workflows/publish-marketplace.yml) downloads the exact verified `.vsix`, checks its SHA-256 digest, and uploads it to the VS Code Marketplace using **Trusted Publishing (OIDC)** — no PATs, no expiring secrets, and no hosted CI on PRs or commits.
 
-1. **Local `vsce` PAT (100% local, zero GitHub Actions):** create an Azure DevOps PAT with **Marketplace (Manage)** scope and store it privately in `~/.local/share/datsumi-release/vsce-pat` (`chmod 600`), or run `bun run --cwd apps/extension exec -- vsce login philipp-manhart`. Note: Microsoft plans to retire global Azure DevOps PATs on January 27, 2027.
-2. **Local Microsoft Entra ID (`--azure-credential`, 100% local):** sign in with Azure CLI and set `DATSUMI_VSCE_AUTH=azure-credential` in the systemd user service.
-3. **Marketplace Trusted Publishing (OIDC, no long-lived tokens):** set `DATSUMI_SKIP_MARKETPLACE_UPLOAD=1` in the local systemd service so this machine handles all tests, builds, tags, and GitHub Releases, and pair it with a Marketplace Trusted Publishing policy triggered on GitHub Releases.
+One-time setup:
+
+1. In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/philipp-manhart/trustedpublishing), create a Trusted Publishing policy for repository `Philipp-Manhart/datsumi` and workflow `publish-marketplace.yml`.
+2. Install the local systemd watcher:
 
 ```sh
 bun install --frozen-lockfile
 bun run release:watch:install
 ```
+
+Alternative local-only Marketplace CLI auth (if you remove `DATSUMI_SKIP_MARKETPLACE_UPLOAD=1` from the systemd unit): store a Marketplace PAT in `~/.local/share/datsumi-release/vsce-pat` (`chmod 600`), run `bun run --cwd apps/extension exec -- vsce login philipp-manhart`, or set `DATSUMI_VSCE_AUTH=azure-credential`.
 
 Version bumps from commit or PR titles:
 
