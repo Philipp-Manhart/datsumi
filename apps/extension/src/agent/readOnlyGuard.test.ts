@@ -82,3 +82,12 @@ describe("AI agent read-only SQL guardrails", () => {
     });
   });
 });
+
+it("omits an oversized first row and handles duplicate column names", () => {
+  expect(
+    formatAgentQueryResult({ kind: "table", columns: ["text"], rows: [["a".repeat(90000)]] }),
+  ).toMatchObject({ truncated: true, rows: [] });
+  expect(
+    formatAgentQueryResult({ kind: "table", columns: ["id", "id"], rows: [[1, 2]] }),
+  ).toMatchObject({ rows: [{ id: 1, id_2: 2 }] });
+});

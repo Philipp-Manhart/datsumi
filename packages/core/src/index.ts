@@ -258,6 +258,7 @@ export interface DataChange {
 }
 
 export {
+  uniqueColumnNames,
   clipboardJsonObjects,
   clipboardMarkdown,
   clipboardSqlInserts,

@@ -905,7 +905,7 @@
             "type": "boolean",
             "default": false,
             "scope": "application",
-            "markdownDescription": "Allow AI coding assistants (such as Copilot Agent Mode) to inspect schemas and run strictly read-only SQL queries through Datsumi’s Language Model Tools. Disabled by default; never exposes credentials."
+            "markdownDescription": "Allow AI assistants to list eligible SQLite IDs and request schema or read-only SQL access. Each operation requires approval. Results may reach your AI provider."
           },
           "datsumi.agent.allowProduction": {
             "type": "boolean",
@@ -968,7 +968,7 @@
         "toolReferenceName": "datsumiConnections",
         "canBeReferencedInPrompt": true,
         "icon": "$(database)",
-        "modelDescription": "List configured Datsumi database connections (metadata only; never includes credentials). Requires the user to enable datsumi.agent.enabled.",
+        "modelDescription": "List eligible SQLite connection IDs (metadata only; never includes credentials). Requires the user to enable datsumi.agent.enabled.",
         "userDescription": "List Datsumi database connections without exposing credentials.",
         "inputSchema": {
           "type": "object",
@@ -981,7 +981,7 @@
         "toolReferenceName": "datsumiSchema",
         "canBeReferencedInPrompt": true,
         "icon": "$(type-hierarchy)",
-        "modelDescription": "Inspect tables, views, columns, primary keys and foreign keys for a Datsumi database connection.",
+        "modelDescription": "Inspect tables, views, columns, primary keys and foreign keys for a local SQLite connection with user approval.",
         "userDescription": "Inspect tables, columns and relationships in a Datsumi connection.",
         "inputSchema": {
           "type": "object",
@@ -1006,7 +1006,7 @@
         "toolReferenceName": "datsumiQuery",
         "canBeReferencedInPrompt": true,
         "icon": "$(play)",
-        "modelDescription": "Execute a single strictly read-only SQL query (SELECT, WITH, SHOW, DESCRIBE, or catalog PRAGMA) against a relational Datsumi connection with bounded rows. Write statements and production connections are blocked by default.",
+        "modelDescription": "Request a single read-only SELECT or WITH query on a local SQLite connection with user approval and bounded results. Write statements and production connections are blocked by default.",
         "userDescription": "Run a single read-only SQL query through Datsumi.",
         "inputSchema": {
           "type": "object",
@@ -1021,7 +1021,7 @@
             },
             "sql": {
               "type": "string",
-              "description": "A single read-only SQL query (SELECT/WITH/SHOW/DESCRIBE)."
+              "description": "A single read-only SQL query (SELECT/WITH)."
             },
             "maxRows": {
               "type": "integer",
@@ -1038,7 +1038,7 @@
         "toolReferenceName": "datsumiExplain",
         "canBeReferencedInPrompt": true,
         "icon": "$(list-tree)",
-        "modelDescription": "Inspect the EXPLAIN / EXPLAIN QUERY PLAN output for a single read-only SELECT or WITH query on a relational Datsumi connection.",
+        "modelDescription": "Inspect the EXPLAIN / EXPLAIN QUERY PLAN output for a single read-only SELECT or WITH query on a local SQLite connection.",
         "userDescription": "Explain a read-only SQL query plan through Datsumi.",
         "inputSchema": {
           "type": "object",

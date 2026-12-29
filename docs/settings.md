@@ -29,3 +29,7 @@ Open **Settings**, search `@ext:philipp-manhart.datsumi`, or search `Datsumi`. S
 Result appearance changes apply to open views. Initial defaults apply to new views/forms; an existing table's saved page size remains intact. Use **Clear Query History** and **Clear Saved Edit Drafts** for deletion. History expiry is enforced on loading/using history; draft expiry is enforced when reading/saving drafts. These are local retention controls, not secure erasure guarantees for backups or the OS.
 
 Connection access is separate from global Settings. SQLite/DuckDB file read-only mode is enforced by their engines. For server SQL connections **Disable grid editing** only blocks Datsumi's staged edits: editor SQL retains the account's permissions. Use a database-enforced read-only account when all writes must be prohibited. TLS verification and edit confirmation cannot be disabled through a convenience preference.
+
+## AI assistant access
+
+In User Settings, enable `datsumi.agent.enabled` to let an assistant list eligible SQLite connection IDs. You approve each schema, SQL or plan request separately. `datsumi.agent.maxRows` defaults to 50 and accepts 1–200. Keep `datsumi.agent.allowProduction` off to exclude connections labeled production. See [Privacy](https://github.com/Philipp-Manhart/datsumi/blob/main/PRIVACY.md) before sharing database content.

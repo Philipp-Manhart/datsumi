@@ -87,6 +87,8 @@ export class SqliteDatabase {
       allowExtension: false,
     });
     try {
+      if (configuration.readOnly)
+        this.db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF");
       this.db.exec("PRAGMA busy_timeout = 3000");
       this.db.prepare("SELECT name FROM sqlite_schema LIMIT 1").all();
     } catch (error) {

@@ -130,3 +130,17 @@ it("does not forward parent tokens or Node preload configuration to SQLite worke
     await session.terminate();
   }
 });
+
+it("isolates agent reads in a read-only worker even when the profile is writable", async () => {
+  const session = await driver.connect(profile, { path, readOnly: true });
+  try {
+    await expect(
+      driver.execute(session, { language: "sql", text: "INSERT INTO test VALUES(42)" }),
+    ).rejects.toThrow(/readonly/i);
+    expect(
+      await driver.execute(session, { language: "sql", text: "PRAGMA query_only" }),
+    ).toMatchObject({ rows: [[1]] });
+  } finally {
+    await driver.disconnect(session);
+  }
+});

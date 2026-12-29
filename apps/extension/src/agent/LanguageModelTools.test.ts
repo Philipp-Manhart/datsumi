@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   enabled: false,
+  confirm: vi.fn<() => Promise<string>>(async () => "Allow once"),
   allowProduction: false,
   maxRows: 50,
   trusted: true,
@@ -11,6 +12,14 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("vscode", () => ({
+  window: { showWarningMessage: state.confirm },
+  CancellationTokenSource: class {
+    token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) };
+    cancel() {
+      this.token.isCancellationRequested = true;
+    }
+    dispose() {}
+  },
   workspace: {
     get isTrusted() {
       return state.trusted;
@@ -53,11 +62,11 @@ import { registerAgentTools } from "./LanguageModelTools";
 
 const devProfile: ConnectionProfile = {
   id: "conn-dev",
-  name: "Local Postgres",
-  driverId: "postgres",
+  name: "db.example.com",
+  driverId: "sqlite",
   family: "relational",
   configuration: {
-    host: "localhost",
+    path: "/tmp/private.db",
     port: 5432,
     database: "app",
     username: "postgres",
@@ -80,6 +89,16 @@ const prodProfile: ConnectionProfile = {
 };
 
 function makeConnections() {
+  const driver = {
+    connect: vi.fn<() => Promise<object>>(async () => ({})),
+    disconnect: vi.fn<() => Promise<object>>(),
+    execute: vi.fn<() => Promise<object>>(async () => ({
+      kind: "table",
+      columns: ["id"],
+      rows: [[1]],
+    })),
+    schema: vi.fn<() => Promise<unknown[]>>(async () => []),
+  };
   const execute = vi.fn<
     () => Promise<{ kind: "table"; columns: string[]; rows: (number | string)[][] }>
   >(async () => ({
@@ -89,6 +108,7 @@ function makeConnections() {
   }));
   return {
     execute,
+    driver,
     manager: {
       all: () => [devProfile, prodProfile],
       get: (id: string) => {
@@ -124,8 +144,8 @@ beforeEach(() => {
 
 describe("Datsumi Language Model Tools", () => {
   it("registers all 4 tools and blocks access until datsumi.agent.enabled is turned on", () => {
-    const { manager } = makeConnections();
-    registerAgentTools(manager);
+    const { manager, driver } = makeConnections();
+    registerAgentTools(manager, driver as unknown as Parameters<typeof registerAgentTools>[1]);
     expect([...state.tools.keys()]).toEqual([
       "datsumi_list_connections",
       "datsumi_describe_schema",
@@ -139,8 +159,8 @@ describe("Datsumi Language Model Tools", () => {
 
   it("lists connections without leaking hostnames or credentials and blocks production queries", async () => {
     state.enabled = true;
-    const { manager, execute } = makeConnections();
-    registerAgentTools(manager);
+    const { manager, execute, driver } = makeConnections();
+    registerAgentTools(manager, driver as unknown as Parameters<typeof registerAgentTools>[1]);
 
     const listed = state.tools.get("datsumi_list_connections")!.invoke({ input: {} }) as {
       content: { value: string }[];
@@ -148,34 +168,40 @@ describe("Datsumi Language Model Tools", () => {
     const text = listed.content[0]!.value;
     expect(text).not.toContain("prod.example.com");
     expect(text).not.toContain("reader");
-    const parsed = JSON.parse(text) as { connections: { id: string; agentAllowed: boolean }[] };
-    expect(parsed.connections).toEqual([
-      expect.objectContaining({ id: "conn-dev", agentAllowed: true }),
-      expect.objectContaining({ id: "conn-prod", agentAllowed: false }),
-    ]);
-
-    await expect(
-      state.tools
-        .get("datsumi_run_readonly_query")!
-        .invoke({ input: { connectionId: "conn-prod", sql: "SELECT 1" } }),
-    ).rejects.toThrow(/production connections are blocked/i);
-
-    await expect(
-      state.tools
-        .get("datsumi_run_readonly_query")!
-        .invoke({ input: { connectionId: "conn-dev", sql: "DELETE FROM customers" } }),
-    ).rejects.toThrow(/only read-only queries/i);
-
-    const queryResult = (await state.tools
-      .get("datsumi_run_readonly_query")!
-      .invoke({ input: { connectionId: "conn-dev", sql: "SELECT id, name FROM customers" } })) as {
-      content: { value: string }[];
+    const parsed = JSON.parse(text) as {
+      connections: { id: string; driver: string; readOnly: boolean }[];
     };
-    expect(execute).toHaveBeenCalledOnce();
-    expect(JSON.parse(queryResult.content[0]!.value)).toMatchObject({
-      connection: "Local Postgres",
-      rowCount: 1,
-      rows: [{ id: 1, name: "Alice" }],
-    });
+    expect(parsed.connections).toEqual([{ id: "conn-dev", driver: "sqlite", readOnly: true }]);
+    expect(text).not.toContain("db.example.com");
+    const run = (connectionId: string, sql: string) =>
+      state.tools
+        .get("datsumi_run_readonly_query")!
+        .invoke(
+          { input: { connectionId, sql } },
+          { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) },
+        );
+    await expect(run("conn-prod", "SELECT 1")).rejects.toThrow(/production/i);
+    state.allowProduction = true;
+    await expect(run("conn-prod", "SELECT 1")).rejects.toThrow(/SQLite/);
+    await expect(run("conn-dev", "DELETE FROM customers")).rejects.toThrow(/read-only/i);
+    state.confirm.mockResolvedValueOnce("Cancel");
+    await expect(run("conn-dev", "SELECT 1")).rejects.toThrow(/cancelled/);
+    expect(driver.connect).not.toHaveBeenCalled();
+    const sql = "SELECT " + " ".repeat(500) + "42";
+    await run("conn-dev", sql);
+    expect(state.confirm).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ detail: expect.stringContaining(sql) }),
+      "Allow once",
+    );
+    expect(driver.connect).toHaveBeenCalledWith(
+      devProfile,
+      { path: "/tmp/private.db", readOnly: true },
+      expect.anything(),
+    );
+    expect(driver.disconnect).toHaveBeenCalledOnce();
+    expect(execute).not.toHaveBeenCalled();
+    state.trusted = false;
+    await expect(run("conn-dev", "SELECT 1")).rejects.toThrow(/Trust/);
   });
 });

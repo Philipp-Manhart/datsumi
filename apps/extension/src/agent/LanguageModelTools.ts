@@ -1,194 +1,162 @@
+import type { SqliteDriver, SqliteSession } from "@datsumi/driver-sqlite";
 import * as vscode from "vscode";
 
 import type { ConnectionManager } from "../connections/ConnectionManager";
 import { userSetting } from "../settings";
 import { assertAgentAccess, assertSafeReadOnlySql, formatAgentQueryResult } from "./readOnlyGuard";
 
-interface ConnectionInput {
+interface SchemaInput {
   connectionId: string;
-}
-
-interface SchemaInput extends ConnectionInput {
   tableFilter?: string;
 }
-
-interface QueryInput extends ConnectionInput {
+interface QueryInput {
+  connectionId: string;
   sql: string;
   maxRows?: number;
 }
 
-interface ExplainInput extends ConnectionInput {
-  sql: string;
+function jsonToolResult(payload: unknown) {
+  const text = JSON.stringify(payload);
+  if (Buffer.byteLength(text) > 64000)
+    throw new Error("Agent response exceeds 64,000 bytes. Narrow the request.");
+  return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(text)]);
 }
 
-function agentSettings() {
-  return {
-    enabled: userSetting("agent.enabled", false),
-    allowProduction: userSetting("agent.allowProduction", false),
-    maxRows: vscode.workspace.getConfiguration("datsumi").get<number>("agent.maxRows", 50),
-  };
-}
-
-function jsonToolResult(payload: unknown): vscode.LanguageModelToolResult {
-  return new vscode.LanguageModelToolResult([
-    new vscode.LanguageModelTextPart(JSON.stringify(payload, null, 2)),
-  ]);
-}
-
-function assertWorkspaceTrusted(): void {
-  if (!vscode.workspace.isTrusted) {
-    throw new Error("Trust this workspace before allowing AI agent database inspection.");
-  }
-}
-
-export function registerAgentTools(connections: ConnectionManager): vscode.Disposable[] {
+export function registerAgentTools(
+  connections: ConnectionManager,
+  driver: SqliteDriver,
+): vscode.Disposable[] {
   if (typeof vscode.lm?.registerTool !== "function") return [];
-
-  const getAllowedProfile = (connectionId: string) => {
-    assertWorkspaceTrusted();
-    const settings = agentSettings();
-    const profile = connections.get(connectionId);
-    const environment = connections.viewText(`environment:${profile.id}`);
+  function check(environment?: string) {
+    if (!vscode.workspace.isTrusted)
+      throw new Error("Trust this workspace before using agent tools.");
     assertAgentAccess({
-      enabled: settings.enabled,
-      allowProduction: settings.allowProduction,
+      enabled: userSetting("agent.enabled", false),
+      allowProduction: userSetting("agent.allowProduction", false),
       environment,
     });
-    return { profile, environment, settings };
-  };
-
+  }
+  const environment = (id: string) => connections.viewText("environment:" + id);
+  function allowed(id: string) {
+    check();
+    const profile = connections.get(id);
+    check(environment(profile.id));
+    if (profile.driverId !== "sqlite" || typeof profile.configuration.path !== "string")
+      throw new Error("Agent access requires a local SQLite database.");
+    return profile;
+  }
+  async function inspect(
+    id: string,
+    description: string,
+    token: vscode.CancellationToken,
+    read: (session: SqliteSession, signal: vscode.CancellationToken) => Promise<unknown>,
+  ) {
+    const profile = allowed(id);
+    const path = profile.configuration.path;
+    const answer = await vscode.window.showWarningMessage(
+      "Share SQLite data with the AI assistant?",
+      {
+        modal: true,
+        detail: [String(path), environment(id) ?? "unspecified", description].join("\n\n"),
+      },
+      "Allow once",
+    );
+    if (
+      answer !== "Allow once" ||
+      token.isCancellationRequested ||
+      allowed(id).configuration.path !== path
+    )
+      throw new Error("Agent request cancelled.");
+    const source = new vscode.CancellationTokenSource();
+    const cancellation = token.onCancellationRequested(() => source.cancel());
+    const timer = setTimeout(() => source.cancel(), 10000);
+    try {
+      const session = await driver.connect(profile, { path, readOnly: true }, source.token);
+      try {
+        return jsonToolResult(await read(session, source.token));
+      } finally {
+        await driver.disconnect(session);
+      }
+    } catch {
+      throw new Error(
+        source.token.isCancellationRequested
+          ? "Agent request cancelled or timed out."
+          : "SQLite inspection failed. Narrow the request or check the database locally.",
+      );
+    } finally {
+      clearTimeout(timer);
+      cancellation.dispose();
+      source.dispose();
+    }
+  }
+  function query(
+    { connectionId, sql, maxRows }: QueryInput,
+    token: vscode.CancellationToken,
+    explain: boolean,
+  ) {
+    allowed(connectionId);
+    const safe = assertSafeReadOnlySql(sql);
+    const text = explain && !/^EXPLAIN\b/i.test(safe) ? "EXPLAIN QUERY PLAN " + safe : safe;
+    const limit = Math.min(userSetting<number>("agent.maxRows", 50), maxRows ?? 200, 200);
+    return inspect(connectionId, text, token, async (session, signal) => {
+      const result = await driver.execute(session, { language: "sql", text }, signal);
+      return formatAgentQueryResult(result, limit);
+    });
+  }
   return [
-    vscode.lm.registerTool<Record<string, never>>("datsumi_list_connections", {
-      prepareInvocation: () => ({
-        invocationMessage: "Listing Datsumi database connections (metadata only)",
-      }),
-      invoke: () => {
-        assertWorkspaceTrusted();
-        const settings = agentSettings();
-        assertAgentAccess({ enabled: settings.enabled, allowProduction: settings.allowProduction });
-        const items = connections.all().map((profile) => {
-          const environment = connections.viewText(`environment:${profile.id}`) ?? "unspecified";
-          const blockedProduction = environment === "production" && !settings.allowProduction;
-          return {
-            id: profile.id,
-            name: profile.name,
-            driver: profile.driverId,
-            family: profile.family,
-            environment,
-            readOnly: profile.configuration.readOnly === true,
-            agentAllowed: !blockedProduction && profile.family === "relational",
-          };
+    vscode.lm.registerTool("datsumi_list_connections", {
+      invoke() {
+        check();
+        const items = connections
+          .all()
+          .filter(
+            (p) =>
+              p.driverId === "sqlite" &&
+              (environment(p.id) !== "production" || userSetting("agent.allowProduction", false)),
+          );
+        return jsonToolResult({
+          connections: items.map((p) => ({ id: p.id, driver: "sqlite", readOnly: true })),
         });
-        return jsonToolResult({ connections: items });
       },
     }),
-
     vscode.lm.registerTool<SchemaInput>("datsumi_describe_schema", {
-      prepareInvocation: ({ input }) => ({
-        invocationMessage: `Inspecting schema for Datsumi connection ${input.connectionId}`,
-      }),
-      invoke: async ({ input }) => {
-        const { profile } = getAllowedProfile(input.connectionId);
-        const tables = await connections.schema(profile.id);
+      async invoke({ input }, token) {
         const filter = input.tableFilter?.trim().toLowerCase();
-        const filtered = filter
-          ? tables.filter(
-              (t) =>
-                t.name.toLowerCase().includes(filter) ||
-                (t.schema?.toLowerCase().includes(filter) ?? false),
-            )
-          : tables;
-        const summary = filtered.slice(0, 100).map((table) => ({
-          schema: table.schema,
-          name: table.name,
-          kind: table.kind,
-          columns: table.columns.map((col) => ({
-            name: col.name,
-            type: col.type,
-            primaryKey: col.primaryKey ?? false,
-            notNull: col.notNull ?? false,
-          })),
-          foreignKeys: table.foreignKeys.map((fk) => ({
-            columns: fk.columns,
-            target: fk.target,
-            targetColumns: fk.targetColumns,
-          })),
-        }));
-        return jsonToolResult({
-          connection: profile.name,
-          driver: profile.driverId,
-          totalTables: filtered.length,
-          truncated: filtered.length > 100,
-          tables: summary,
-        });
-      },
-    }),
-
-    vscode.lm.registerTool<QueryInput>("datsumi_run_readonly_query", {
-      prepareInvocation: ({ input }) => {
-        const preview = input.sql.trim().slice(0, 400);
-        return {
-          invocationMessage: `Running read-only SQL query on connection ${input.connectionId}`,
-          confirmationMessages: {
-            title: "Run read-only SQL query via Datsumi?",
-            message: new vscode.MarkdownString(
-              `Connection ID: \`${input.connectionId}\`\n\n\`\`\`sql\n${preview}\n\`\`\``,
-            ),
+        return inspect(
+          input.connectionId,
+          "Share table and column names, data types, and relationships",
+          token,
+          async (session, signal) => {
+            const tables = (await driver.schema(session, signal)).filter(
+              (t) => !filter || t.name.toLowerCase().includes(filter),
+            );
+            return {
+              totalTables: tables.length,
+              truncated: tables.length > 100,
+              tables: tables.slice(0, 100).map((t) => ({
+                name: t.name,
+                kind: t.kind,
+                columns: t.columns.map(({ name, type, primaryKey, notNull }) => ({
+                  name,
+                  type,
+                  primaryKey,
+                  notNull,
+                })),
+                foreignKeys: t.foreignKeys,
+              })),
+            };
           },
-        };
-      },
-      invoke: async ({ input }, token) => {
-        const { profile, settings } = getAllowedProfile(input.connectionId);
-        if (profile.family !== "relational") {
-          throw new Error("Read-only SQL agent queries currently support relational connections.");
-        }
-        const safeSql = assertSafeReadOnlySql(input.sql);
-        const result = await connections.execute(
-          profile.id,
-          { language: "sql", text: safeSql },
-          token,
         );
-        const maxRows = Math.min(input.maxRows ?? settings.maxRows, settings.maxRows, 200);
-        return jsonToolResult({
-          connection: profile.name,
-          driver: profile.driverId,
-          ...formatAgentQueryResult(result, maxRows),
-        });
       },
     }),
-
-    vscode.lm.registerTool<ExplainInput>("datsumi_explain_query", {
-      prepareInvocation: ({ input }) => ({
-        invocationMessage: `Explaining SQL query plan on connection ${input.connectionId}`,
-        confirmationMessages: {
-          title: "Run EXPLAIN query plan via Datsumi?",
-          message: new vscode.MarkdownString(
-            `Connection ID: \`${input.connectionId}\`\n\n\`\`\`sql\n${input.sql.trim().slice(0, 400)}\n\`\`\``,
-          ),
-        },
-      }),
-      invoke: async ({ input }, token) => {
-        const { profile } = getAllowedProfile(input.connectionId);
-        if (profile.family !== "relational") {
-          throw new Error("EXPLAIN query plans are only available on relational connections.");
-        }
-        if (profile.driverId === "mssql" || profile.driverId === "oracle") {
-          throw new Error("EXPLAIN query plans are not supported for this engine yet.");
-        }
-        const safeSql = assertSafeReadOnlySql(input.sql);
-        const explainSql = /^\s*EXPLAIN\b/i.test(safeSql)
-          ? safeSql
-          : `${["sqlite", "libsql", "turso"].includes(profile.driverId) ? "EXPLAIN QUERY PLAN" : "EXPLAIN"} ${safeSql}`;
-        const result = await connections.execute(
-          profile.id,
-          { language: "sql", text: explainSql },
-          token,
-        );
-        return jsonToolResult({
-          connection: profile.name,
-          driver: profile.driverId,
-          ...formatAgentQueryResult(result, 100),
-        });
+    vscode.lm.registerTool<QueryInput>("datsumi_run_readonly_query", {
+      async invoke({ input }, token) {
+        return query(input, token, false);
+      },
+    }),
+    vscode.lm.registerTool<QueryInput>("datsumi_explain_query", {
+      async invoke({ input }, token) {
+        return query(input, token, true);
       },
     }),
   ];

@@ -261,8 +261,9 @@ export class QueryResultsStore {
     headers: boolean,
     format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
     cancelled: () => boolean,
+    driverFor?: (id: string) => string,
   ): Promise<string> {
-    const chunks = this.copyChunks(id, columns, headers, format);
+    const chunks = this.copyChunks(id, columns, headers, format, driverFor);
     for (;;) {
       if (cancelled()) throw new Error("Copy cancelled. The clipboard was unchanged.");
       const next = chunks.next();
@@ -276,6 +277,7 @@ export class QueryResultsStore {
     columns: readonly number[],
     headers: boolean,
     format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
+    driverFor?: (id: string) => string,
   ): Generator<void, string> {
     const entry = this.find(id);
     const table = this.snapshot(id);
@@ -313,7 +315,8 @@ export class QueryResultsStore {
         );
       parts.push(text);
     }
-    const tableName = entry.title || "results";
+    const tableName = entry.info?.name || "results";
+    const driver = format === "sql" ? driverFor?.(entry.connectionId) : undefined;
     if (format === "json") append('{"columns":' + JSON.stringify(names) + ',"rows":[');
     else if (format === "jsonRows") append("[");
     else if (format === "markdown") append(clipboardMarkdown(names, []));
@@ -332,7 +335,7 @@ export class QueryResultsStore {
       else if (format === "markdown")
         append("\n" + clipboardMarkdown(names, [selected]).split("\n")[2]!);
       else if (format === "sql")
-        append((i ? "\n" : "") + clipboardSqlInserts(tableName, names, [selected]));
+        append((i ? "\n" : "") + clipboardSqlInserts(tableName, names, [selected], driver));
       else append((i || headers ? "\r\n" : "") + clipboardTsv(names, [selected], false));
     }
     if (format === "json") append("]}");

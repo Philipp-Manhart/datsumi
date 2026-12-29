@@ -114,3 +114,19 @@ describe("Markdown, SQL INSERT and JSON row clipboard formats", () => {
     ]);
   });
 });
+
+it("retains duplicate labels, reserved suffixes and prototype keys", () => {
+  const text = clipboardJsonObjects(["id", "id", "id_2", "__proto__"], [[1, 2, 3, 4]]);
+  expect(JSON.parse(text)).toEqual([{ id: 1, id_3: 2, id_2: 3, ["__proto__"]: 4 }]);
+});
+it("uses the source SQL dialect for identifiers, strings and binary data", () => {
+  const blob = { type: "blob", hex: "00ff", bytes: 2 } as const;
+  expect(clipboardSqlInserts("a", ["b"], [[blob]], "postgres")).toContain("decode('00ff','hex')");
+  expect(clipboardSqlInserts("a", ["b"], [[true]], "mssql")).toBe(
+    "INSERT INTO [a] ([b]) VALUES (1);",
+  );
+  expect(clipboardSqlInserts("a", ["b"], [["a\\b"]], "mysql")).toContain(
+    "CONVERT(X'615c62' USING utf8mb4)",
+  );
+  expect(() => clipboardSqlInserts("a", ["id", "id"], [[1, 2]])).toThrow(/duplicate/);
+});

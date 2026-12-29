@@ -165,6 +165,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
             message.headers,
             message.format,
             () => token.isCancellationRequested,
+            (id) => this.connections.get(id).driverId,
           );
           await new Promise((resolve) => setTimeout(resolve, 0));
           if (token.isCancellationRequested)

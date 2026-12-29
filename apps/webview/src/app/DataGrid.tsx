@@ -361,9 +361,10 @@ export function DataGrid({
               ? clipboardMarkdown(names, rows)
               : format === "sql"
                 ? clipboardSqlInserts(
-                    state.tableInfo?.name ?? state.title ?? "results",
+                    state.tableInfo?.name ?? "results",
                     names,
                     rows,
+                    state.driverName,
                   )
                 : clipboardTsv(names, rows, headers);
     } catch (error) {

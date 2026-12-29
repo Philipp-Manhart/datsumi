@@ -251,16 +251,14 @@ const DOCKER_RULES: readonly DockerRule[] = [
 ];
 
 function extractHostPort(portsText: string, expectedContainerPort: number): string | undefined {
-  let fallback: string | undefined;
   for (const part of portsText.split(",")) {
     const match = /(?:[\d.]+|\[[^\]]+\]):(\d+)->(\d+)\/tcp/i.exec(part.trim());
     if (!match) continue;
     const hostPort = match[1]!;
     const containerPort = Number(match[2]);
     if (containerPort === expectedContainerPort) return hostPort;
-    fallback ??= hostPort;
   }
-  return fallback;
+  return undefined;
 }
 
 export function parseDockerContainers(ndjson: string): DiscoveredConnection[] {

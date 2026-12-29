@@ -120,3 +120,11 @@ describe("opt-in connection discovery", () => {
     });
   });
 });
+
+it("ignores unrelated published ports on database containers", () => {
+  expect(
+    parseDockerContainers(
+      JSON.stringify({ Image: "postgres:17", Ports: "0.0.0.0:9090->9090/tcp" }),
+    ),
+  ).toEqual([]);
+});

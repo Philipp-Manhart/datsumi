@@ -98,6 +98,9 @@ exports.run = async function () {
   const commands = await vscode.commands.getCommands(true);
   for (const name of [
     "openSqlite",
+    "openFile",
+    "importEnv",
+    "importDocker",
     "openDuckdb",
     "newQuery",
     "runQuery",

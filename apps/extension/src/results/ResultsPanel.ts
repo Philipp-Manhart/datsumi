@@ -250,17 +250,20 @@ export class ResultsPanel implements vscode.Disposable {
                   : clipboardMarkdown(names, rows).split("\n").slice(2).join("\n")
                 : message.format === "sql"
                   ? clipboardSqlInserts(
-                      this.state.tableInfo?.name ?? this.state.title ?? "results",
+                      this.state.tableInfo?.name ?? "results",
                       names,
                       rows,
+                      this.state.driverName,
                     )
-                  : JSON.stringify(rows);
+                  : message.format === "jsonRows"
+                    ? clipboardJsonObjects(names, rows).slice(1, -1).trim()
+                    : JSON.stringify(rows);
           bytes += Buffer.byteLength(text) + 2;
           if (bytes > 64 * 1024 * 1024)
             throw new Error(
               "The selection exceeds the 64 MiB clipboard budget. Nothing was copied. Narrow the query or export the data.",
             );
-          if (message.format === "json" || message.format === "jsonRows") jsonRows.push(...rows);
+          if (message.format === "json") jsonRows.push(...rows);
           else if (text) parts.push(text);
           count += rows.length;
           progress.report({ message: `${count.toLocaleString()} rows` });
@@ -274,7 +277,7 @@ export class ResultsPanel implements vscode.Disposable {
           message.format === "json"
             ? JSON.stringify({ columns: names, rows: jsonRows }, null, 2)
             : message.format === "jsonRows"
-              ? clipboardJsonObjects(names, jsonRows)
+              ? "[" + parts.join(",\n") + "]"
               : parts.join(message.format === "tsv" ? "\r\n" : "\n"),
         );
       },

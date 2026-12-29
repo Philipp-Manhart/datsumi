@@ -15,7 +15,7 @@ exports.run = async () => {
   const ext = vscode.extensions.getExtension("philipp-manhart.datsumi");
   await ext.activate();
   vscode.window.showQuickPick = async (items) => (await items)[0];
-  await vscode.commands.executeCommand("datsumi.openSqlite", vscode.Uri.file(path));
+  await vscode.commands.executeCommand("datsumi.openFile", vscode.Uri.file(path));
   await vscode.commands.executeCommand("datsumi.newQuery");
   const editor = vscode.window.activeTextEditor;
   await editor.edit((edit) =>
@@ -34,7 +34,9 @@ exports.run = async () => {
   const readClipboard = async () =>
     (await vscode.env.clipboard.readText()).replaceAll("\r\n", "\n");
   try {
-    const ui = await cdp.find('Boolean(document.querySelector("[role=grid]"))');
+    const ui = await cdp.find(
+      `Boolean(document.querySelector('input[aria-label="Search captured results"]') && document.querySelector("[role=grid]"))`,
+    );
     const evaluate = (expression) => cdp.evaluate(ui, expression);
     const wait = async (expression) => {
       for (let i = 0; i < 80; i++) {

@@ -1,4 +1,4 @@
-import type { CellValue, QueryResult } from "@datsumi/core";
+import { uniqueColumnNames, type CellValue, type QueryResult } from "@datsumi/core";
 
 const MAX_SQL_BYTES = 32_768;
 
@@ -20,7 +20,6 @@ const SAFE_PRAGMAS = new Set([
   "INDEX_LIST",
   "INDEX_INFO",
   "FOREIGN_KEY_LIST",
-  "DATABASE_LIST",
 ]);
 
 const FORBIDDEN_KEYWORDS = new Set([
@@ -142,6 +141,7 @@ function stripSqlLiteralsAndComments(sql: string): string {
 }
 
 export function assertSafeReadOnlySql(sql: string): string {
+  if (sql.includes("\0")) throw new Error("Invalid SQL text.");
   const trimmed = sql.trim();
   if (!trimmed) throw new Error("Provide a read-only SQL query.");
   if (Buffer.byteLength(trimmed, "utf8") > MAX_SQL_BYTES) {
@@ -233,7 +233,8 @@ export function formatAgentQueryResult(
 
   const limit = Math.max(1, Math.min(200, Math.floor(maxRows)));
   const rows: Record<string, unknown>[] = [];
-  let bytes = 0;
+  const columns = uniqueColumnNames(result.columns);
+  let bytes = Buffer.byteLength(JSON.stringify(columns)) + 256;
   let truncated = result.truncated === true;
 
   for (let i = 0; i < result.rows.length; i++) {
@@ -242,21 +243,21 @@ export function formatAgentQueryResult(
       break;
     }
     const rawRow = result.rows[i]!;
-    const obj: Record<string, unknown> = {};
+    const obj: Record<string, unknown> = Object.create(null);
     for (let c = 0; c < result.columns.length; c++) {
-      obj[result.columns[c]!] = serializeAgentCell(rawRow[c] ?? null);
+      obj[columns[c]!] = serializeAgentCell(rawRow[c] ?? null);
     }
     const rowSize = Buffer.byteLength(JSON.stringify(obj), "utf8");
-    if (bytes + rowSize > maxBytes && rows.length > 0) {
+    if (bytes + rowSize + 1 > maxBytes) {
       truncated = true;
       break;
     }
-    bytes += rowSize;
+    bytes += rowSize + 1;
     rows.push(obj);
   }
 
   return {
-    columns: result.columns,
+    columns,
     rowCount: rows.length,
     totalReturnedRows: result.rows.length,
     truncated,

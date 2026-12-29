@@ -51,7 +51,8 @@ let manager: ConnectionManager | undefined;
 
 export function activate(context: ExtensionContext): void {
   const registry = new InMemoryDriverRegistry();
-  registry.register(new SqliteDriver(join(context.extensionPath, "dist", "sqlite-worker.cjs")));
+  const sqliteDriver = new SqliteDriver(join(context.extensionPath, "dist", "sqlite-worker.cjs"));
+  registry.register(sqliteDriver);
   const ensureTrusted = () => {
     if (!vscode.workspace.isTrusted)
       throw new Error("Trust this workspace before connecting to a database.");
@@ -1133,7 +1134,7 @@ export function activate(context: ExtensionContext): void {
       "datsumi.databaseFile",
       new DatabaseCustomEditorProvider((uri) => openLocalDataFile(uri)),
     ),
-    ...registerAgentTools(connections),
+    ...registerAgentTools(connections, sqliteDriver),
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (document.uri.scheme === "untitled") editorConnections.delete(document.uri.toString());

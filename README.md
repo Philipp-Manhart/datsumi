@@ -67,7 +67,7 @@ Choose **View Relationships** to see how tables connect. Search for a table, foc
 - Keep credentials in memory or save them with VS Code SecretStorage. SSH tunnels support key or agent authentication and host-key verification.
 - Choose whether to save local, unencrypted query history. **Run Query Without History** skips a single entry. Saved collections are separate. With Remote SSH, WSL or containers, local data lives on the extension host.
 - **Browse-Only Mode** blocks queries and edits in Datsumi. Use a read-only database account to enforce permissions on the server.
-- **Opt-in read-only AI Agent Tools:** enable `datsumi.agent.enabled` to let VS Code AI assistants inspect schemas and run strictly read-only `SELECT` / `EXPLAIN` queries using your configured connections—without exposing credentials and with production connections blocked by default.
+- **Optional SQLite tools for AI assistants.** Turn on `datsumi.agent.enabled` in User Settings to share opaque connection IDs. Review the file path and approve each schema request, query or query plan. Each request uses a separate read-only SQLite connection. Production is blocked by default. Results may be sent to your AI provider.
 
 [Privacy and network behavior](https://github.com/Philipp-Manhart/datsumi/blob/main/PRIVACY.md) · [Settings](https://github.com/Philipp-Manhart/datsumi/blob/main/docs/settings.md) · [Security reporting](https://github.com/Philipp-Manhart/datsumi/blob/main/SECURITY.md)
 

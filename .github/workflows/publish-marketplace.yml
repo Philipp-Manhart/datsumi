@@ -142,12 +142,12 @@ jobs:
           VERSION: ${{ steps.release.outputs.version }}
         run: |
           if [ "$MODE" = "oidc" ]; then
-            npx --yes ovsx@latest publish \
+            npx --yes ovsx@1.5.0 publish \
               "release-artifact/datsumi-${VERSION}.vsix" \
               --trusted-publishing \
               --skip-duplicate
           else
-            npx --yes ovsx@latest publish \
+            npx --yes ovsx@1.5.0 publish \
               "release-artifact/datsumi-${VERSION}.vsix" \
               -p "$OVSX_PAT" \
               --skip-duplicate

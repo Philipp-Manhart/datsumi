@@ -2,6 +2,14 @@
 
 Datsumi does not send application usage analytics or query contents to a Datsumi backend. There is no Datsumi account or cloud sync service. VS Code itself, installed extensions, database servers, OS credential services and third-party download hosts have their own behavior and policies.
 
+## AI assistants and connection discovery
+
+Agent tools are off by default. Enabling them in User Settings lets VS Code assistants list eligible SQLite connection IDs in trusted workspaces. Datsumi omits profile names and paths from this list. Each schema, query or plan request needs separate approval. Inspect the local file path and full operation before allowing it. Production labels block access unless you explicitly enable production access. Unlabeled databases have no such protection.
+
+Your AI provider may receive schema details, query results and sensitive values in them. Its own retention policies apply. Each operation opens a separate read-only SQLite worker with a ten-second timeout. Datsumi caps tool responses at 64,000 bytes and returns at most 50 rows by default (configurable up to 200). Other database engines are unavailable to agent tools.
+
+Connection import runs only when requested. The selected environment file can contain secrets. Datsumi fills the connection form locally and applies your chosen credential storage option when saving. Docker discovery asks the configured Docker CLI for running containers. Review the host, port and TLS settings before connecting.
+
 ## What is stored
 
 - Connection profiles: non-secret destination/settings in VS Code workspace extension storage.
