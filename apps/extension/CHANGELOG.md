@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0 — 2026-12-29
+
+- Document what to check when a query returns no rows (#10).
+- Page down from the last result row with the Down Arrow key (#11).
+
 ## 0.1.4 — 2026-12-22
 
 - Use verified TLS for MySQL 8 with caching_sha2_password. The driver now rejects unsafe key retrieval on unencrypted connections.

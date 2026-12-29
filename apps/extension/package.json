@@ -1,7 +1,7 @@
 {
   "name": "datsumi",
   "displayName": "Datsumi — SQL & NoSQL Database Client",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "private": true,
   "description": "SQL editor and database explorer for PostgreSQL, MySQL, SQLite, DuckDB, MongoDB and Redis. Review edits, compare results and trace foreign keys. Free and open source.",
   "categories": [
