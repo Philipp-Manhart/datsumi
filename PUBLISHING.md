@@ -4,7 +4,40 @@ Datsumi is an MIT-licensed project. This workflow prepares a public release with
 
 ## Automatic releases on the maintainer’s Linux machine
 
-Only install the hook in a trusted checkout. It runs repository code with your account permissions. Review the listing, changelog, scripts and version before pushing a release tag. Keep the checkout clean and unchanged until the job finishes. Use the tools below plus a signed-in GitHub CLI, systemd user services and flock.
+Only enable local automation on a trusted machine. It runs repository code with your account permissions. No hosted GitHub Actions run; validation and publishing stay local.
+
+### Option A: Automatic release after merging PRs to `main` (recommended)
+
+Install the systemd user timer (`datsumi-release-watch.timer`). Every 2 minutes it checks `origin/main` in an isolated checkout at `~/.local/share/datsumi-release/checkout` (never modifying your working directory), batches rapid merges for 10 minutes, determines the next semantic version from conventional commit titles, runs the full local Linux release checks with token variables stripped, pushes the version commit and tag, publishes the GitHub release, submits the verified VSIX to the VS Code Marketplace, and sends a desktop notification.
+
+```sh
+bun install --frozen-lockfile
+bunx playwright-core install chromium
+bun run marketplace:login
+bun run release:watch:install
+```
+
+Version bumps from commit or PR titles:
+
+- `fix:`, `perf:`, `revert:`, `security:` → patch (`0.1.4` → `0.1.5`)
+- `feat:` → minor (`0.1.4` → `0.2.0`)
+- `feat!:` or `BREAKING CHANGE:` → major (`0.1.4` → `1.0.0`)
+- `docs:`, `chore:`, `ci:`, `test:`, `refactor:`, `style:`, `build:` → no standalone release
+- Non-conventional commits touching extension/webview/package runtime code → patch; docs/scripts only → no release
+
+Useful commands:
+
+```sh
+bun run release:watch -- --dry-run   # preview next version without releasing
+bun run release:watch -- --now       # release immediately without the 10-minute batch window
+bun run release:watch -- --now --retry
+journalctl --user -u datsumi-release-watch.service -f
+bun run release:watch:uninstall      # disable and remove the systemd timer
+```
+
+### Option B: Automatic release from a manually pushed version tag
+
+Only install the hook in a trusted checkout. Review the listing, changelog, scripts and version before pushing a release tag. Keep the checkout clean and unchanged until the job finishes. Use the tools below plus a signed-in GitHub CLI, systemd user services and flock.
 
 ```sh
 bun install --frozen-lockfile

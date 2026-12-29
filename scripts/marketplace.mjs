@@ -9,6 +9,50 @@ import { chromium } from "playwright-core";
 const profile = join(homedir(), ".local/share/datsumi-publisher");
 const dashboard = "https://marketplace.visualstudio.com/manage/publishers/philipp-manhart";
 
+export async function assertMarketplaceReady(nextVersion) {
+  if (!/^\d+\.\d+\.\d+$/.test(nextVersion)) throw new Error("Invalid version");
+  await access(profile).catch(() => {
+    throw new Error("Marketplace session missing. Run bun run marketplace:login first.");
+  });
+  const context = await chromium.launchPersistentContext(profile, {
+    headless: true,
+    locale: "en-US",
+    acceptDownloads: false,
+    chromiumSandbox: true,
+  });
+  try {
+    const page = context.pages()[0] ?? (await context.newPage());
+    await page.goto(dashboard, { waitUntil: "domcontentloaded" });
+    const row = page
+      .locator('[role="row"]')
+      .filter({ hasText: "Datsumi — SQL & NoSQL Database Client" });
+    const menu = row.locator('button[aria-label="More Actions..."]');
+    try {
+      await menu.waitFor({ state: "attached", timeout: 45000 });
+    } catch (error) {
+      throw new Error(
+        "Marketplace session expired or dashboard unavailable. Run bun run marketplace:login to sign in again.",
+        { cause: error },
+      );
+    }
+    if (page.url().split(/[?#]/)[0] !== dashboard) {
+      throw new Error("Unexpected publisher page; run bun run marketplace:login to refresh login.");
+    }
+    const listing = await row.innerText();
+    if (/failed|rejected/i.test(listing)) throw new Error("Check Marketplace validation errors.");
+    const versions = listing.match(/\d+\.\d+\.\d+/g) ?? [];
+    if (versions.includes(nextVersion)) {
+      throw new Error(`Marketplace already lists ${nextVersion}. Refusing duplicate upload.`);
+    }
+    if (versions.length !== 1 || /verifying/i.test(listing)) {
+      throw new Error("Check pending Marketplace submissions before uploading.");
+    }
+    return { currentVersion: versions[0] };
+  } finally {
+    await context.close();
+  }
+}
+
 export async function marketplace(file, version, verifySession = false) {
   const login = !file && !verifySession && !version;
   if (login) await mkdir(profile, { recursive: true, mode: 0o700 });
@@ -16,8 +60,9 @@ export async function marketplace(file, version, verifySession = false) {
     await access(profile).catch(() => {
       throw new Error("Run bun run marketplace:login first.");
     });
+  const hasDisplay = Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY);
   const context = await chromium.launchPersistentContext(profile, {
-    headless: !login && !file,
+    headless: !login && (!file || !hasDisplay),
     locale: "en-US",
     acceptDownloads: false,
     chromiumSandbox: true,

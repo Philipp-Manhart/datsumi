@@ -11,9 +11,9 @@ cd "$root"
 [ -f scripts/release-tag.mjs ] || exit 0
 tag=$(node scripts/release-tag.mjs)
 [ -n "$tag" ] || exit 0
-mkdir -p test-results
+mkdir -p test-results "$HOME/.local/share/datsumi-release"
 log="$root/test-results/publish-$tag.log"
 systemd-run --user --collect --unit="datsumi-publish-$tag" --working-directory="$root" \
   --setenv="PATH=$PATH" --property="StandardOutput=append:$log" --property=StandardError=inherit \
-  /usr/bin/flock -n "$root/test-results/publish.lock" "$(command -v node)" scripts/publish-tag.mjs "$tag" "$(git rev-parse HEAD)"
+  /usr/bin/flock -n "$HOME/.local/share/datsumi-release/publish.lock" "$(command -v node)" scripts/publish-tag.mjs "$tag" "$(git rev-parse HEAD)"
 echo "Queued local validation after GitHub confirms $tag. Log: $log" >&2
