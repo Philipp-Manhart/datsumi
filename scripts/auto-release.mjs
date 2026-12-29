@@ -258,8 +258,10 @@ async function main() {
       throw new Error(existingRelease.stderr.trim() || `Unable to query GitHub release ${tag}.`);
     }
 
-    const readiness = await assertMarketplaceReady(nextVersion);
-    log(`Marketplace session verified (current listing: ${readiness.currentVersion}).`);
+    const readiness = await assertMarketplaceReady(nextVersion, CHECKOUT_DIR);
+    log(
+      `Marketplace pre-flight passed (current listing: ${readiness.currentVersion}, auth: ${readiness.authMode}).`,
+    );
 
     // Prepare version bump and changelog commit in isolated checkout.
     manifest.version = nextVersion;
@@ -390,7 +392,7 @@ async function main() {
     log("GitHub release verified:", tag);
 
     verifyArtifact();
-    await marketplace(artifactAbs, nextVersion);
+    await marketplace(artifactAbs, nextVersion, false, CHECKOUT_DIR);
     log("Marketplace submission confirmed:", tag);
 
     writeState({
