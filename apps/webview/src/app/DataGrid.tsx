@@ -1,7 +1,12 @@
 /* oxlint-disable jsx-a11y/no-redundant-roles -- Explicit gridcell roles keep native and assistive/test semantics consistent across Chromium versions. */
 /* oxlint-disable jsx-a11y/no-noninteractive-element-to-interactive-role -- A native table with role=grid follows the ARIA interactive table pattern. */
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop, react-perf/jsx-no-new-object-as-prop -- Native DOM handlers and layout styles carry row-specific values; memoizing them adds no child-render benefit. */
-import { clipboardTsv } from "@datsumi/core";
+import {
+  clipboardJsonObjects,
+  clipboardMarkdown,
+  clipboardSqlInserts,
+  clipboardTsv,
+} from "@datsumi/core";
 import type { CellValue, WebviewRequest, WebviewResponse } from "@datsumi/protocol";
 /* oxlint-disable react/no-array-index-key -- Query rows and duplicate column names have positional identity. */
 import { useEffect, useRef, useState, useCallback, useId } from "react";
@@ -309,7 +314,11 @@ export function DataGrid({
       else startEdit("update", false, table.rows[row]);
     } else setInspector(true);
   };
-  const copy = (format: "tsv" | "json", headers = false, headersOnly = false) => {
+  const copy = (
+    format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
+    headers = false,
+    headersOnly = false,
+  ) => {
     if ((!table.rows.length && !allSelection?.headers && !headersOnly) || !cols.length) return;
     if (headersOnly) {
       const names = allSelection
@@ -346,7 +355,17 @@ export function DataGrid({
       text =
         format === "json"
           ? JSON.stringify({ columns: names, rows }, null, 2)
-          : clipboardTsv(names, rows, headers);
+          : format === "jsonRows"
+            ? clipboardJsonObjects(names, rows)
+            : format === "markdown"
+              ? clipboardMarkdown(names, rows)
+              : format === "sql"
+                ? clipboardSqlInserts(
+                    state.tableInfo?.name ?? state.title ?? "results",
+                    names,
+                    rows,
+                  )
+                : clipboardTsv(names, rows, headers);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));
       return;
@@ -1369,6 +1388,15 @@ export function DataGrid({
           )}
           <button role="menuitem" disabled={!selectedRow} onClick={() => copy("json")}>
             <Icon name="json" /> Copy JSON
+          </button>
+          <button role="menuitem" disabled={!selectedRow} onClick={() => copy("jsonRows")}>
+            <Icon name="json" /> Copy JSON rows
+          </button>
+          <button role="menuitem" disabled={!selectedRow} onClick={() => copy("markdown")}>
+            <Icon name="markdown" /> Copy Markdown
+          </button>
+          <button role="menuitem" disabled={!selectedRow} onClick={() => copy("sql")}>
+            <Icon name="code" /> Copy SQL INSERT
           </button>
           <details className="column-picker">
             <summary>

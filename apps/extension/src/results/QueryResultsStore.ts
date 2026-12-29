@@ -1,4 +1,11 @@
-import { clipboardTsv, compareCells, type QueryResult } from "@datsumi/core";
+import {
+  clipboardJsonObjects,
+  clipboardMarkdown,
+  clipboardSqlInserts,
+  clipboardTsv,
+  compareCells,
+  type QueryResult,
+} from "@datsumi/core";
 import {
   tableInfoSchema,
   rowChangeSchema,
@@ -237,7 +244,12 @@ export class QueryResultsStore {
     };
   }
   /** Copy from the host snapshot, independent of the webview's current page. */
-  copy(id: string, columns: readonly number[], headers: boolean, format: "tsv" | "json"): string {
+  copy(
+    id: string,
+    columns: readonly number[],
+    headers: boolean,
+    format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
+  ): string {
     const chunks = this.copyChunks(id, columns, headers, format);
     let next = chunks.next();
     while (!next.done) next = chunks.next();
@@ -247,7 +259,7 @@ export class QueryResultsStore {
     id: string,
     columns: readonly number[],
     headers: boolean,
-    format: "tsv" | "json",
+    format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
     cancelled: () => boolean,
   ): Promise<string> {
     const chunks = this.copyChunks(id, columns, headers, format);
@@ -263,7 +275,7 @@ export class QueryResultsStore {
     id: string,
     columns: readonly number[],
     headers: boolean,
-    format: "tsv" | "json",
+    format: "tsv" | "json" | "jsonRows" | "markdown" | "sql",
   ): Generator<void, string> {
     const entry = this.find(id);
     const table = this.snapshot(id);
@@ -301,8 +313,11 @@ export class QueryResultsStore {
         );
       parts.push(text);
     }
+    const tableName = entry.title || "results";
     if (format === "json") append('{"columns":' + JSON.stringify(names) + ',"rows":[');
-    else if (headers) append(clipboardTsv(names, [], true));
+    else if (format === "jsonRows") append("[");
+    else if (format === "markdown") append(clipboardMarkdown(names, []));
+    else if (format === "tsv" && headers) append(clipboardTsv(names, [], true));
     for (let i = 0; i < table.rows.length; i++) {
       if (i && i % 512 === 0) yield;
       const row = table.rows[i]!;
@@ -312,9 +327,16 @@ export class QueryResultsStore {
         return values && Object.hasOwn(values, name) ? values[name]! : (row[index] ?? null);
       });
       if (format === "json") append((i ? "," : "") + JSON.stringify(selected));
+      else if (format === "jsonRows")
+        append((i ? ",\n" : "\n") + clipboardJsonObjects(names, [selected]).slice(2, -2));
+      else if (format === "markdown")
+        append("\n" + clipboardMarkdown(names, [selected]).split("\n")[2]!);
+      else if (format === "sql")
+        append((i ? "\n" : "") + clipboardSqlInserts(tableName, names, [selected]));
       else append((i || headers ? "\r\n" : "") + clipboardTsv(names, [selected], false));
     }
     if (format === "json") append("]}");
+    else if (format === "jsonRows") append(table.rows.length ? "\n]" : "]");
     return parts.join("");
   }
   hasEdits(connectionId?: string): boolean {

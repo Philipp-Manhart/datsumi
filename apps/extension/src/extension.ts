@@ -17,6 +17,7 @@ import { SqliteDriver } from "@datsumi/driver-sqlite";
 import type { ExtensionContext } from "vscode";
 import * as vscode from "vscode";
 
+import { registerAgentTools } from "./agent/LanguageModelTools";
 import { registerConnectionCommands } from "./connections/connectionCommands";
 import { connectionHint } from "./connections/connectionHints";
 import { ConnectionManager } from "./connections/ConnectionManager";
@@ -1132,6 +1133,7 @@ export function activate(context: ExtensionContext): void {
       "datsumi.databaseFile",
       new DatabaseCustomEditorProvider((uri) => openLocalDataFile(uri)),
     ),
+    ...registerAgentTools(connections),
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (document.uri.scheme === "untitled") editorConnections.delete(document.uri.toString());

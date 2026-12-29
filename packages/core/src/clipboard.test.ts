@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { clipboardTsv } from "./clipboard";
+import {
+  clipboardJsonObjects,
+  clipboardMarkdown,
+  clipboardSqlInserts,
+  clipboardTsv,
+} from "./clipboard";
 
 describe("Excel clipboard text", () => {
   it("copies only values, preserving empty cells, exact numbers and headers on request", () => {
@@ -61,4 +66,51 @@ it("preserves rectangular structure for wide multi-page transfers", () => {
   expect(lines[0]?.split("\t")).toEqual(columns);
   expect(lines.at(-1)?.split("\t")).toHaveLength(80);
   expect(lines.at(-1)?.split("\t").at(-1)).toBe("1200:79");
+});
+
+describe("Markdown, SQL INSERT and JSON row clipboard formats", () => {
+  it("formats GitHub-Flavored Markdown tables with escaped pipes and line breaks", () => {
+    expect(
+      clipboardMarkdown(
+        ["id", "note"],
+        [
+          [1, "a | b\nc"],
+          [2, null],
+        ],
+      ),
+    ).toBe("| id | note |\n| --- | --- |\n| 1 | a \\| b<br>c |\n| 2 | NULL |");
+  });
+
+  it("formats SQL INSERT statements with quoted identifiers and escaped literals", () => {
+    expect(
+      clipboardSqlInserts(
+        "customers",
+        ["id", "name", "active", "note"],
+        [
+          [1, "O'Brien", true, null],
+          [2, "Ada", false, { type: "blob", hex: "00ff", bytes: 2 }],
+        ],
+      ),
+    ).toBe(
+      `INSERT INTO "customers" ("id", "name", "active", "note") VALUES (1, 'O''Brien', TRUE, NULL);\n` +
+        `INSERT INTO "customers" ("id", "name", "active", "note") VALUES (2, 'Ada', FALSE, X'00ff');`,
+    );
+  });
+
+  it("formats JSON row objects cleanly", () => {
+    expect(
+      JSON.parse(
+        clipboardJsonObjects(
+          ["id", "name"],
+          [
+            [1, "Alice"],
+            [2, null],
+          ],
+        ),
+      ),
+    ).toEqual([
+      { id: 1, name: "Alice" },
+      { id: 2, name: null },
+    ]);
+  });
 });

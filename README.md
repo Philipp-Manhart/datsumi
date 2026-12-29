@@ -38,7 +38,7 @@ Neon and Supabase use PostgreSQL connection presets. Check [driver capabilities 
 
 ## Write SQL and compare query results
 
-Get table and column suggestions from the active connection, format SQL and inspect SQLite or PostgreSQL query plans. Search captured rows, open the JSON inspector or compare two result tabs. In the grid, **Ctrl/Cmd+A** then **Ctrl/Cmd+C** copies all captured pages as TSV. Use **Ctrl/Cmd+Shift+A** to include headers.
+Get table and column suggestions from the active connection, format SQL and inspect SQLite or PostgreSQL query plans. Search captured rows, open the JSON inspector or compare two result tabs. In the grid, **Ctrl/Cmd+A** then **Ctrl/Cmd+C** copies all captured pages as TSV (use **Ctrl/Cmd+Shift+A** to include headers), or copy results directly as **Markdown**, **SQL INSERT**, or **JSON rows** from the grid menu.
 
 Press **Down Arrow** on the last row to move to the first cell of the next page when **Next** is available. **Shift+Down Arrow** extends the selection within the current page.
 
@@ -67,6 +67,7 @@ Choose **View Relationships** to see how tables connect. Search for a table, foc
 - Keep credentials in memory or save them with VS Code SecretStorage. SSH tunnels support key or agent authentication and host-key verification.
 - Choose whether to save local, unencrypted query history. **Run Query Without History** skips a single entry. Saved collections are separate. With Remote SSH, WSL or containers, local data lives on the extension host.
 - **Browse-Only Mode** blocks queries and edits in Datsumi. Use a read-only database account to enforce permissions on the server.
+- **Opt-in read-only AI Agent Tools:** enable `datsumi.agent.enabled` to let VS Code AI assistants inspect schemas and run strictly read-only `SELECT` / `EXPLAIN` queries using your configured connections—without exposing credentials and with production connections blocked by default.
 
 [Privacy and network behavior](https://github.com/Philipp-Manhart/datsumi/blob/main/PRIVACY.md) · [Settings](https://github.com/Philipp-Manhart/datsumi/blob/main/docs/settings.md) · [Security reporting](https://github.com/Philipp-Manhart/datsumi/blob/main/SECURITY.md)
 

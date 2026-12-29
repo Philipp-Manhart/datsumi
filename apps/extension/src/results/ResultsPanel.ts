@@ -1,4 +1,10 @@
-import { clipboardTsv, formatJson } from "@datsumi/core";
+import {
+  clipboardJsonObjects,
+  clipboardMarkdown,
+  clipboardSqlInserts,
+  clipboardTsv,
+  formatJson,
+} from "@datsumi/core";
 import type { QueryResult, TableFilter, TableInfo } from "@datsumi/core";
 import { quoteName, qualifiedName, parseResource, selectSql } from "@datsumi/driver-sql/dialect";
 import {
@@ -238,13 +244,23 @@ export class ResultsPanel implements vscode.Disposable {
           const text =
             message.format === "tsv"
               ? clipboardTsv(names, rows, offset === 0 && message.headers)
-              : JSON.stringify(rows);
+              : message.format === "markdown"
+                ? offset === 0
+                  ? clipboardMarkdown(names, rows)
+                  : clipboardMarkdown(names, rows).split("\n").slice(2).join("\n")
+                : message.format === "sql"
+                  ? clipboardSqlInserts(
+                      this.state.tableInfo?.name ?? this.state.title ?? "results",
+                      names,
+                      rows,
+                    )
+                  : JSON.stringify(rows);
           bytes += Buffer.byteLength(text) + 2;
           if (bytes > 64 * 1024 * 1024)
             throw new Error(
               "The selection exceeds the 64 MiB clipboard budget. Nothing was copied. Narrow the query or export the data.",
             );
-          if (message.format === "json") jsonRows.push(...rows);
+          if (message.format === "json" || message.format === "jsonRows") jsonRows.push(...rows);
           else if (text) parts.push(text);
           count += rows.length;
           progress.report({ message: `${count.toLocaleString()} rows` });
@@ -257,7 +273,9 @@ export class ResultsPanel implements vscode.Disposable {
         await vscode.env.clipboard.writeText(
           message.format === "json"
             ? JSON.stringify({ columns: names, rows: jsonRows }, null, 2)
-            : parts.join("\r\n"),
+            : message.format === "jsonRows"
+              ? clipboardJsonObjects(names, jsonRows)
+              : parts.join(message.format === "tsv" ? "\r\n" : "\n"),
         );
       },
     );

@@ -896,6 +896,32 @@
             "markdownDescription": "HTTPS release directory for optional driver artifacts matching this extension’s pinned catalog. Set in User Settings; workspace overrides are ignored. Leave empty to install driver files offline."
           }
         }
+      },
+      {
+        "title": "Datsumi: AI Agent Tools",
+        "order": 6,
+        "properties": {
+          "datsumi.agent.enabled": {
+            "type": "boolean",
+            "default": false,
+            "scope": "application",
+            "markdownDescription": "Allow AI coding assistants (such as Copilot Agent Mode) to inspect schemas and run strictly read-only SQL queries through Datsumi’s Language Model Tools. Disabled by default; never exposes credentials."
+          },
+          "datsumi.agent.allowProduction": {
+            "type": "boolean",
+            "default": false,
+            "scope": "application",
+            "markdownDescription": "Allow read-only AI agent tools on connections labeled production. Keep disabled unless you intentionally want agents to inspect production."
+          },
+          "datsumi.agent.maxRows": {
+            "type": "integer",
+            "default": 50,
+            "minimum": 1,
+            "maximum": 200,
+            "scope": "application",
+            "markdownDescription": "Maximum number of rows returned to an AI agent tool per query."
+          }
+        }
       }
     ],
     "configurationDefaults": {
@@ -933,6 +959,104 @@
             "filenamePattern": "*.{sqlite,sqlite3,db,db3,duckdb,ddb}"
           }
         ]
+      }
+    ],
+    "languageModelTools": [
+      {
+        "name": "datsumi_list_connections",
+        "displayName": "Datsumi: List Connections",
+        "toolReferenceName": "datsumiConnections",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(database)",
+        "modelDescription": "List configured Datsumi database connections (metadata only; never includes credentials). Requires the user to enable datsumi.agent.enabled.",
+        "userDescription": "List Datsumi database connections without exposing credentials.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        }
+      },
+      {
+        "name": "datsumi_describe_schema",
+        "displayName": "Datsumi: Describe Schema",
+        "toolReferenceName": "datsumiSchema",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(type-hierarchy)",
+        "modelDescription": "Inspect tables, views, columns, primary keys and foreign keys for a Datsumi database connection.",
+        "userDescription": "Inspect tables, columns and relationships in a Datsumi connection.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "connectionId"
+          ],
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "description": "Connection ID returned by datsumi_list_connections."
+            },
+            "tableFilter": {
+              "type": "string",
+              "description": "Optional case-insensitive substring filter for table or schema names."
+            }
+          }
+        }
+      },
+      {
+        "name": "datsumi_run_readonly_query",
+        "displayName": "Datsumi: Run Read-Only SQL",
+        "toolReferenceName": "datsumiQuery",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(play)",
+        "modelDescription": "Execute a single strictly read-only SQL query (SELECT, WITH, SHOW, DESCRIBE, or catalog PRAGMA) against a relational Datsumi connection with bounded rows. Write statements and production connections are blocked by default.",
+        "userDescription": "Run a single read-only SQL query through Datsumi.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "connectionId",
+            "sql"
+          ],
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "description": "Connection ID returned by datsumi_list_connections."
+            },
+            "sql": {
+              "type": "string",
+              "description": "A single read-only SQL query (SELECT/WITH/SHOW/DESCRIBE)."
+            },
+            "maxRows": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "description": "Optional row limit (capped by datsumi.agent.maxRows)."
+            }
+          }
+        }
+      },
+      {
+        "name": "datsumi_explain_query",
+        "displayName": "Datsumi: Explain SQL Query Plan",
+        "toolReferenceName": "datsumiExplain",
+        "canBeReferencedInPrompt": true,
+        "icon": "$(list-tree)",
+        "modelDescription": "Inspect the EXPLAIN / EXPLAIN QUERY PLAN output for a single read-only SELECT or WITH query on a relational Datsumi connection.",
+        "userDescription": "Explain a read-only SQL query plan through Datsumi.",
+        "inputSchema": {
+          "type": "object",
+          "required": [
+            "connectionId",
+            "sql"
+          ],
+          "properties": {
+            "connectionId": {
+              "type": "string",
+              "description": "Connection ID returned by datsumi_list_connections."
+            },
+            "sql": {
+              "type": "string",
+              "description": "A single read-only SELECT or WITH SQL query to explain."
+            }
+          }
+        }
       }
     ],
     "walkthroughs": [

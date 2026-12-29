@@ -257,6 +257,13 @@ export interface DataChange {
   ttl?: number;
 }
 
-export { clipboardTsv, clipboardValue, spreadsheetText } from "./clipboard";
+export {
+  clipboardJsonObjects,
+  clipboardMarkdown,
+  clipboardSqlInserts,
+  clipboardTsv,
+  clipboardValue,
+  spreadsheetText,
+} from "./clipboard";
 
 export { statementAt } from "./statements";
