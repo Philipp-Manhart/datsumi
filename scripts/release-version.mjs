@@ -74,7 +74,7 @@ function formatEntry(description) {
 
 export function classifyCommit({ subject, body = "", files = [] }) {
   const rawSubject = String(subject ?? "").trim();
-  const rawBody = String(body ?? "");
+  const rawBody = body ?? "";
   if (
     RELEASE_COMMIT.test(rawSubject) ||
     SKIP_RELEASE.test(rawSubject) ||
