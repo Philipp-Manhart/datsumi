@@ -93,6 +93,7 @@ export function App({
   const pagination = state?.page;
   const busy = state?.busy ?? false;
   const navigationDisabled = busy || dirty;
+  const canGoNext = !navigationDisabled && pagination?.hasMore;
   const activeTab = state?.tabs?.find((tab) => tab.id === state.activeResultId);
   const refresh = useCallback(() => {
     if (pagination) page(pagination.offset, pagination.limit);
@@ -285,6 +286,7 @@ export function App({
                     state={state}
                     request={request}
                     onDirty={setDirty}
+                    onNextPage={canGoNext ? next : undefined}
                   />
                 )}
               </>
@@ -349,7 +351,7 @@ export function App({
                   >
                     Previous
                   </button>
-                  <button disabled={navigationDisabled || !pagination.hasMore} onClick={next}>
+                  <button disabled={!canGoNext} onClick={next}>
                     Next
                   </button>
                 </nav>
