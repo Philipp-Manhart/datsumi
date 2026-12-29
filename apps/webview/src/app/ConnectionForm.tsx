@@ -53,6 +53,7 @@ export function ConnectionForm({
     const receive = (event: MessageEvent) => {
       const data = event.data as {
         initial?: Partial<ConnectionFormValues>;
+        imported?: Partial<ConnectionFormValues>;
         title?: string;
         defaults?: { credentialMode?: "session" | "save" | "ask" };
         type?: string;
@@ -65,6 +66,12 @@ export function ConnectionForm({
       if (data?.type !== "connection/state") return;
       if (data.title) setFormTitle(data.title);
       if (data.initial) setValues((previous) => ({ ...previous, ...data.initial, password: "" }));
+      if (data.imported)
+        setValues((previous) => ({
+          ...defaults,
+          credentialMode: previous.credentialMode,
+          ...data.imported,
+        }));
       if (data.defaults?.credentialMode)
         setValues((previous) => ({ ...previous, credentialMode: data.defaults!.credentialMode! }));
       if (data.busy !== undefined) setBusy(data.busy);
@@ -173,6 +180,32 @@ export function ConnectionForm({
         <header>
           <h1>{formTitle}</h1>
           <p>Choose a database and enter its connection details.</p>
+          {formTitle !== "Edit Database Connection" && (
+            <div className="mode-toggle">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  setStatus(null);
+                  postMessage?.({ type: "connection/importEnv" });
+                }}
+              >
+                Import from .env
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setError(null);
+                  setStatus(null);
+                  postMessage?.({ type: "connection/importDocker" });
+                }}
+              >
+                Detect Docker
+              </button>
+            </div>
+          )}
         </header>
         <fieldset disabled={busy}>
           <label>

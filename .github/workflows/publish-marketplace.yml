@@ -2,7 +2,8 @@ name: Publish to VS Code Marketplace
 
 # Publish-only workflow. All tests, audits and VSIX builds run locally on the maintainer's machine.
 # This workflow only downloads the verified VSIX from a published GitHub Release, verifies its
-# SHA-256 digest, and uploads it via Visual Studio Marketplace Trusted Publishing (OIDC).
+# SHA-256 digest, and uploads it via Visual Studio Marketplace Trusted Publishing (OIDC) and,
+# when configured, the Open VSX Registry (for Cursor, Windsurf and VSCodium).
 on:
   release:
     types: [published]
@@ -71,3 +72,83 @@ jobs:
             --oidc \
             --packagePath "release-artifact/datsumi-${VERSION}.vsix" \
             --skip-duplicate
+
+  publish-open-vsx:
+    name: Publish verified VSIX to Open VSX
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Check Open VSX publishing configuration
+        id: config
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          OPEN_VSX_OIDC: ${{ vars.OPEN_VSX_TRUSTED_PUBLISHING }}
+        run: |
+          if [ "$OPEN_VSX_OIDC" = "true" ]; then
+            echo "mode=oidc" >> "$GITHUB_OUTPUT"
+          elif [ -n "$OVSX_PAT" ]; then
+            echo "mode=pat" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=skip" >> "$GITHUB_OUTPUT"
+            echo "Open VSX publishing is not configured yet (set repository variable OPEN_VSX_TRUSTED_PUBLISHING=true or secret OVSX_PAT). Skipping."
+          fi
+
+      - name: Resolve and validate release tag
+        id: release
+        if: steps.config.outputs.mode != 'skip'
+        env:
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if ! [[ "$TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Expected stable release tag matching vX.Y.Z, got: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+
+      - name: Download and verify GitHub Release VSIX
+        if: steps.config.outputs.mode != 'skip'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          mkdir -p release-artifact
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern "datsumi-${VERSION}.vsix" \
+            --pattern "datsumi-${VERSION}.vsix.sha256" \
+            --dir release-artifact
+          cd release-artifact
+          sha256sum -c "datsumi-${VERSION}.vsix.sha256"
+
+      - name: Setup Node.js
+        if: steps.config.outputs.mode != 'skip'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Publish to Open VSX Registry
+        if: steps.config.outputs.mode != 'skip'
+        env:
+          MODE: ${{ steps.config.outputs.mode }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          if [ "$MODE" = "oidc" ]; then
+            npx --yes ovsx@latest publish \
+              "release-artifact/datsumi-${VERSION}.vsix" \
+              --trusted-publishing \
+              --skip-duplicate
+          else
+            npx --yes ovsx@latest publish \
+              "release-artifact/datsumi-${VERSION}.vsix" \
+              -p "$OVSX_PAT" \
+              --skip-duplicate
+          fi

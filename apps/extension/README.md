@@ -6,7 +6,7 @@ Open a SQLite file or connect to PostgreSQL, MySQL and nine other databases. Run
 
 [Source code](https://github.com/Philipp-Manhart/datsumi) · [Connection guide](https://github.com/Philipp-Manhart/datsumi/blob/main/docs/connection-troubleshooting.md) · [Report a bug](https://github.com/Philipp-Manhart/datsumi/issues)
 
-**Free under the MIT license.** All features are included. No account, subscription or Datsumi usage tracking.
+**100% free & MIT-licensed — no connection limits, no Pro paywall, no account, and zero telemetry.** Unlimited connections, visual table editing with SQL review, built-in ER diagrams, and 12 SQL & NoSQL engines included out of the box.
 
 ![Sort customer revenue and filter the SQL results by region in VS Code](media/demo.gif)
 
@@ -16,7 +16,11 @@ Open a SQLite file or connect to PostgreSQL, MySQL and nine other databases. Run
 2. Run **Datsumi: Explore a Sample Database** from the Command Palette. Datsumi creates a local SQLite file and opens a query that joins customers and orders.
 3. Press **Ctrl+Enter** or **Cmd+Enter**. Sort by revenue, search for a region, then pin the result to compare it with your next query.
 
-To use your own data, open **Datsumi → + → Add Database Connection**. Choose a database file or enter your server details. [Troubleshoot a connection](https://github.com/Philipp-Manhart/datsumi/blob/main/docs/connection-troubleshooting.md).
+To use your own data:
+
+- **Local files:** right-click any `.sqlite`, `.db`, `.duckdb`, `.parquet` or `.csv` file in the Explorer and choose **Open in Datsumi** (or **Open With… → Datsumi Database Explorer**).
+- **`.env` or Docker:** open **Datsumi → + → Add Database Connection** and choose **Import from .env** or **Detect Docker** to prefill a local database without scanning files in the background.
+- **Manual setup:** enter server details or paste a connection URL directly. [Troubleshoot a connection](https://github.com/Philipp-Manhart/datsumi/blob/main/docs/connection-troubleshooting.md).
 
 ## Supported databases
 

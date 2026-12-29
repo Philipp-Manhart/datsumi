@@ -1,13 +1,14 @@
 import type { ConnectionProfile } from "@datsumi/core";
 import type { NoSqlDriver } from "@datsumi/driver-nosql/configuration";
 import type { ServerDriver } from "@datsumi/driver-sql/configuration";
+import type { ConnectionFormValues } from "@datsumi/protocol";
 import type { ExtensionContext } from "vscode";
 import * as vscode from "vscode";
 
 import { createSqlite, backupSqlite } from "../data/sqliteFiles";
 import type { ConnectionsTreeNode } from "../views/connections/ConnectionsTreeProvider";
 import { serverFormSetup, profileFormValues } from "./connectionForm";
-import { openConnectionForm } from "./ConnectionFormPanel";
+import { openConnectionForm, pickDockerConnection, pickEnvConnection } from "./ConnectionFormPanel";
 import type { ConnectionManager } from "./ConnectionManager";
 
 interface Options {
@@ -34,7 +35,12 @@ export function registerConnectionCommands({
   hasPendingEdits,
   changed,
 }: Options): void {
-  async function connectionForm(original?: ConnectionProfile, edit = false) {
+  async function connectionForm(
+    original?: ConnectionProfile,
+    edit = false,
+    imported?: Partial<ConnectionFormValues>,
+    statusNote?: string,
+  ) {
     ensureTrusted();
     const profile = await openConnectionForm(
       context.extensionUri,
@@ -87,6 +93,8 @@ export function registerConnectionCommands({
         ? { ...profileFormValues(original), name: edit ? original.name : original.name + " copy" }
         : undefined,
       edit ? "Edit Database Connection" : "Add Database Connection",
+      imported,
+      statusNote,
     );
     if (!profile) return undefined;
     setActive(profile.id);
@@ -95,6 +103,28 @@ export function registerConnectionCommands({
     return profile;
   }
   register("datsumi.addConnection", () => connectionForm());
+  register("datsumi.importEnv", async () => {
+    ensureTrusted();
+    const candidate = await pickEnvConnection();
+    if (!candidate) return undefined;
+    return connectionForm(
+      undefined,
+      false,
+      candidate.values,
+      `Imported ${candidate.label} (${candidate.description}). Review settings before connecting.`,
+    );
+  });
+  register("datsumi.importDocker", async () => {
+    ensureTrusted();
+    const candidate = await pickDockerConnection();
+    if (!candidate) return undefined;
+    return connectionForm(
+      undefined,
+      false,
+      candidate.values,
+      `Detected ${candidate.label} (${candidate.description}). Enter credentials if required.`,
+    );
+  });
   register("datsumi.editConnection", async (node?: ConnectionsTreeNode) => {
     const id = await chooseConnection(node);
     if (!id) return;

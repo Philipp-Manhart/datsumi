@@ -76,6 +76,40 @@ describe("single connection form", () => {
       }),
     );
   });
+
+  it("supports opt-in .env and Docker quick import actions and applies imported values", () => {
+    const post = vi.fn<(message: unknown) => void>();
+    render(<ConnectionForm postMessage={post} />);
+    fireEvent.click(screen.getByRole("button", { name: "Import from .env" }));
+    expect(post).toHaveBeenLastCalledWith({ type: "connection/importEnv" });
+    fireEvent.click(screen.getByRole("button", { name: "Detect Docker" }));
+    expect(post).toHaveBeenLastCalledWith({ type: "connection/importDocker" });
+    void act(() =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            type: "connection/state",
+            imported: {
+              driver: "postgres",
+              mode: "fields",
+              name: "app-postgres",
+              host: "localhost",
+              port: "15432",
+              database: "postgres",
+              username: "postgres",
+              password: "",
+              tls: false,
+            },
+            status: "Detected app-postgres (postgres · localhost:15432).",
+          },
+        }),
+      ),
+    );
+    expect(screen.getByLabelText("Database type")).toHaveValue("postgres");
+    expect(screen.getByLabelText("Connection name")).toHaveValue("app-postgres");
+    expect(screen.getByLabelText("Port")).toHaveValue("15432");
+    expect(screen.getByRole("status")).toHaveTextContent("Detected app-postgres");
+  });
 });
 
 it("offers PostgreSQL cloud presets and separate ClickHouse and Oracle connections", () => {

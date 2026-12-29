@@ -15,7 +15,8 @@ When the GitHub Release is published, the publish-only workflow [publish-marketp
 One-time setup:
 
 1. In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/philipp-manhart/trustedpublishing), create a Trusted Publishing policy for repository `Philipp-Manhart/datsumi` and workflow `publish-marketplace.yml`.
-2. Install the local systemd watcher:
+2. (Optional, for Cursor, Windsurf and VSCodium via Open VSX): sign in at [open-vsx.org](https://open-vsx.org) with GitHub, accept the Eclipse Open VSX Publisher Agreement, create the `philipp-manhart` namespace, and publish the first version with an Open VSX access token (`gh secret set OVSX_PAT`). Afterward, configure Open VSX Trusted Publishing for `Philipp-Manhart/datsumi` → `publish-marketplace.yml`, set repository variable `OPEN_VSX_TRUSTED_PUBLISHING=true`, and delete `OVSX_PAT`.
+3. Install the local systemd watcher:
 
 ```sh
 bun install --frozen-lockfile

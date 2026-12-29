@@ -22,6 +22,8 @@ import { connectionHint } from "./connections/connectionHints";
 import { ConnectionManager } from "./connections/ConnectionManager";
 import { promptCredential } from "./connections/credentialPrompt";
 import { CredentialService } from "./connections/CredentialService";
+import { DatabaseCustomEditorProvider } from "./connections/DatabaseCustomEditor";
+import { classifyLocalDataFile, duckdbFileQuery } from "./connections/fileOpen";
 import { SshHostTrust } from "./connections/SshHostTrust";
 import { createTunnelFactory } from "./connections/SshTunnel";
 import { workspaceCommands } from "./connections/workspaceCommands";
@@ -607,6 +609,75 @@ export function activate(context: ExtensionContext): void {
     await vscode.commands.executeCommand("datsumi.connections.focus");
     return profile;
   });
+  async function openLocalDataFile(uri?: vscode.Uri): Promise<void> {
+    ensureTrusted();
+    const target =
+      uri ??
+      (vscode.window.activeTextEditor?.document.uri.scheme === "file" &&
+      classifyLocalDataFile(vscode.window.activeTextEditor.document.uri.fsPath)
+        ? vscode.window.activeTextEditor.document.uri
+        : (
+            await vscode.window.showOpenDialog({
+              title: "Open Database or Data File in Datsumi",
+              canSelectMany: false,
+              filters: {
+                "Databases and data files": [
+                  "sqlite",
+                  "sqlite3",
+                  "db",
+                  "db3",
+                  "duckdb",
+                  "ddb",
+                  "parquet",
+                  "csv",
+                ],
+              },
+            })
+          )?.[0]);
+    if (!target) return;
+    if (target.scheme !== "file" && !(vscode.env.remoteName && target.scheme === "vscode-remote"))
+      throw new Error("Select a file on the extension host filesystem.");
+    const kind = classifyLocalDataFile(target.fsPath);
+    if (!kind)
+      throw new Error(
+        "Supported files: .sqlite, .sqlite3, .db, .db3, .duckdb, .ddb, .parquet, .csv.",
+      );
+
+    if (kind === "parquet" || kind === "csv") {
+      await installDriver("duckdb");
+      const existing = connections
+        .all()
+        .find((item) => item.driverId === "duckdb" && item.configuration.path === ":memory:");
+      const profile = existing ?? (await connections.addDuckdb(":memory:", false, false));
+      setActive(profile.id);
+      tree.refresh();
+      await openSql(profile.id, duckdbFileQuery(target.fsPath, kind));
+      await runQuery(false);
+      return;
+    }
+
+    if (kind === "duckdb") await installDriver("duckdb");
+    const existing = connections
+      .all()
+      .find((item) => item.driverId === kind && item.configuration.path === target.fsPath);
+    const profile =
+      existing ??
+      (kind === "sqlite"
+        ? await connections.addSqlite(target.fsPath, false)
+        : await connections.addDuckdb(target.fsPath, false, false));
+    setActive(profile.id);
+    tree.refresh();
+    await vscode.commands.executeCommand("datsumi.connections.focus");
+    const tables = (await connections.resources(profile.id)).filter((item) =>
+      ["table", "view"].includes(item.kind),
+    );
+    if (tables[0]) {
+      await results(profile.id, tables[0].label, tables[0].id).loadPage();
+    } else {
+      await openSql(profile.id, "SELECT 1;\n");
+    }
+  }
+  register("datsumi.openFile", (uri?: vscode.Uri) => openLocalDataFile(uri));
   register("datsumi.openSqlite", async (uri?: vscode.Uri) => {
     if (!vscode.workspace.isTrusted)
       throw new Error("Trust this workspace before opening a database.");
@@ -1057,6 +1128,10 @@ export function activate(context: ExtensionContext): void {
     }),
     vscode.window.registerTreeDataProvider("datsumi.connections", tree),
     vscode.window.registerTreeDataProvider("datsumi.history", historyTree),
+    vscode.window.registerCustomEditorProvider(
+      "datsumi.databaseFile",
+      new DatabaseCustomEditorProvider((uri) => openLocalDataFile(uri)),
+    ),
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (document.uri.scheme === "untitled") editorConnections.delete(document.uri.toString());

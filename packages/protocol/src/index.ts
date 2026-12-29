@@ -347,6 +347,8 @@ export type ConnectionFormValues = z.infer<typeof connectionFormSchema>;
 export const connectionFormRequestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("connection/ready") }),
   z.object({ type: z.literal("connection/sshKey") }),
+  z.object({ type: z.literal("connection/importEnv") }),
+  z.object({ type: z.literal("connection/importDocker") }),
   z.object({
     type: z.literal("connection/browse"),
     driver: z.enum(["sqlite", "duckdb"]),

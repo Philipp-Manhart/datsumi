@@ -1,3 +1,6 @@
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
+
 import type { ConnectionProfile, DriverCancellation } from "@datsumi/core";
 import { connectionFormRequestSchema, type ConnectionFormValues } from "@datsumi/protocol";
 import * as vscode from "vscode";
@@ -6,6 +9,72 @@ import { initializeResultsWebview } from "../results/webview";
 import { userSetting } from "../settings";
 import { abortCancellation } from "./cancellation";
 import { connectionHint } from "./connectionHints";
+import {
+  discoverDockerContainers,
+  parseEnvConnections,
+  type DiscoveredConnection,
+} from "./discovery";
+
+export async function pickEnvConnection(): Promise<DiscoveredConnection | undefined> {
+  const workspaceFiles = await vscode.workspace.findFiles("**/.env*", "**/node_modules/**", 20);
+  let targetUri: vscode.Uri | undefined;
+  if (workspaceFiles.length > 0) {
+    const items = [
+      ...workspaceFiles.map((uri) => ({
+        label: vscode.workspace.asRelativePath(uri, false),
+        description: basename(uri.fsPath),
+        uri,
+      })),
+      {
+        label: "$(folder-opened) Browse for another .env file…",
+        description: "",
+        uri: undefined as vscode.Uri | undefined,
+      },
+    ];
+    const picked = await vscode.window.showQuickPick(items, {
+      title: "Import Connection from .env",
+      placeHolder: "Select an environment file to inspect (credentials stay ephemeral until saved)",
+    });
+    if (!picked) return undefined;
+    targetUri = picked.uri;
+  }
+  if (!targetUri) {
+    targetUri = (
+      await vscode.window.showOpenDialog({
+        title: "Choose .env file to import",
+        canSelectMany: false,
+      })
+    )?.[0];
+  }
+  if (!targetUri) return undefined;
+  if (
+    targetUri.scheme !== "file" &&
+    !(vscode.env.remoteName && targetUri.scheme === "vscode-remote")
+  ) {
+    throw new Error("Choose an environment file on the extension host filesystem.");
+  }
+  const content = await readFile(targetUri.fsPath, "utf8");
+  const candidates = parseEnvConnections(content, targetUri.fsPath);
+  if (!candidates.length) {
+    throw new Error(`No supported database URLs were found in ${basename(targetUri.fsPath)}.`);
+  }
+  if (candidates.length === 1) return candidates[0];
+  return vscode.window.showQuickPick(candidates, {
+    title: `Import from ${basename(targetUri.fsPath)}`,
+    placeHolder: "Choose a database connection to prefill",
+  });
+}
+
+export async function pickDockerConnection(): Promise<DiscoveredConnection | undefined> {
+  const containers = await discoverDockerContainers();
+  if (!containers.length) {
+    throw new Error("No running database containers with published host ports were detected.");
+  }
+  return vscode.window.showQuickPick(containers, {
+    title: "Detect Local Docker Database",
+    placeHolder: "Choose a running database container to prefill",
+  });
+}
 
 /** Form values and passwords remain ephemeral; only the connection manager persists profiles. */
 export function openConnectionForm(
@@ -17,6 +86,8 @@ export function openConnectionForm(
   ) => Promise<ConnectionProfile | undefined>,
   initial?: Partial<ConnectionFormValues>,
   title = "Add Database Connection",
+  importedInitial?: Partial<ConnectionFormValues>,
+  initialStatus?: string,
 ): Promise<ConnectionProfile | undefined> {
   return new Promise((resolve) => {
     const panel = vscode.window.createWebviewPanel(
@@ -53,11 +124,49 @@ export function openConnectionForm(
           await send({
             busy: false,
             initial,
+            imported: importedInitial,
+            status: initialStatus ?? null,
             title,
             defaults: {
               credentialMode: userSetting("connections.defaultCredentialMode", "session"),
             },
           });
+          return;
+        }
+        if (message.type === "connection/importEnv") {
+          try {
+            const candidate = await pickEnvConnection();
+            if (candidate) {
+              await send({
+                imported: candidate.values,
+                error: null,
+                status: `Imported ${candidate.label} (${candidate.description}). Review settings before connecting.`,
+              });
+            }
+          } catch (error) {
+            await send({
+              error: error instanceof Error ? error.message : "Could not import from .env.",
+              status: null,
+            });
+          }
+          return;
+        }
+        if (message.type === "connection/importDocker") {
+          try {
+            const candidate = await pickDockerConnection();
+            if (candidate) {
+              await send({
+                imported: candidate.values,
+                error: null,
+                status: `Detected ${candidate.label} (${candidate.description}). Enter credentials if required.`,
+              });
+            }
+          } catch (error) {
+            await send({
+              error: error instanceof Error ? error.message : "Could not detect Docker containers.",
+              status: null,
+            });
+          }
           return;
         }
         if (message.type === "connection/sshKey") {

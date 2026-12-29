@@ -405,6 +405,22 @@
         "command": "datsumi.browseOnly",
         "title": "Toggle Browse-Only Mode",
         "category": "Datsumi"
+      },
+      {
+        "command": "datsumi.openFile",
+        "title": "Open in Datsumi",
+        "category": "Datsumi",
+        "icon": "$(database)"
+      },
+      {
+        "command": "datsumi.importEnv",
+        "title": "Import Connection from .env…",
+        "category": "Datsumi"
+      },
+      {
+        "command": "datsumi.importDocker",
+        "title": "Detect Local Docker Database…",
+        "category": "Datsumi"
       }
     ],
     "menus": {
@@ -571,7 +587,13 @@
           "group": "datsumi@5"
         }
       ],
-      "explorer/context": [],
+      "explorer/context": [
+        {
+          "command": "datsumi.openFile",
+          "when": "resourceExtname =~ /^\\.(sqlite|sqlite3|db|db3|duckdb|ddb|parquet|csv)$/i",
+          "group": "navigation@1"
+        }
+      ],
       "webview/context": [
         {
           "command": "datsumi.renameResult",
@@ -899,6 +921,18 @@
       {
         "id": "datsumi.connectionSettings",
         "label": "Connection Settings"
+      }
+    ],
+    "customEditors": [
+      {
+        "viewType": "datsumi.databaseFile",
+        "displayName": "Datsumi Database Explorer",
+        "priority": "option",
+        "selector": [
+          {
+            "filenamePattern": "*.{sqlite,sqlite3,db,db3,duckdb,ddb}"
+          }
+        ]
       }
     ],
     "walkthroughs": [
