@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0 — 2027-01-01
+
+- Improve SQL paging, exports, concurrent queries, production safeguards, projected edits and plans.
+- Refresh Marketplace SEO, Catppuccin visuals, and driver/agent reliability.
+
 ## 0.3.0 — 2026-12-29
 
 - Add Explorer file opening, opt-in .env/Docker import and Open VSX publishing.
