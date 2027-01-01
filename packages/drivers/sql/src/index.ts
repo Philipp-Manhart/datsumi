@@ -6,6 +6,7 @@ import type {
   ConnectionProfile,
   DriverCancellation,
   QueryRequest,
+  InspectionRequest,
   QueryResult,
   TableChanges,
   TableExport,
@@ -131,7 +132,9 @@ export class ServerDriverAdapter implements DatabaseDriver<unknown, ServerSessio
     signal?: DriverCancellation,
   ): Promise<ServerSession> {
     if (signal?.isCancellationRequested) throw new Error("Connection cancelled.");
-    const session = new ServerSession(await this.resolveWorker(), configuration);
+    const worker = await this.resolveWorker();
+    if (signal?.isCancellationRequested) throw new Error("Connection cancelled.");
+    const session = new ServerSession(worker, configuration);
     const listener = signal?.onCancellationRequested(() => {
       void session.terminate(new Error("Connection cancelled."));
     });
@@ -145,6 +148,13 @@ export class ServerDriverAdapter implements DatabaseDriver<unknown, ServerSessio
       listener?.dispose();
     }
   }
+  inspectQuery(
+    session: ServerSession,
+    request: InspectionRequest,
+    signal?: DriverCancellation,
+  ): Promise<QueryResult> {
+    return session.call("inspectQuery", request, signal);
+  }
   execute(
     session: ServerSession,
     request: QueryRequest,
@@ -154,6 +164,9 @@ export class ServerDriverAdapter implements DatabaseDriver<unknown, ServerSessio
   }
   transactionState(session: ServerSession): Promise<import("@datsumi/core").TransactionState> {
     return session.call("transactionState");
+  }
+  invalidateSchema(session: ServerSession): Promise<void> {
+    return session.call("invalidateSchema");
   }
   schema(session: ServerSession, signal?: DriverCancellation): Promise<TableInfo[]> {
     return session.call("schema", undefined, signal);

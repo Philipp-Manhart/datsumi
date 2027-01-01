@@ -46,6 +46,9 @@ process.on("message", (message: { id: number; method: string; payload: unknown }
           case "execute":
             result = await database.execute(message.payload as QueryRequest);
             break;
+          case "invalidateSchema":
+            database.invalidateSchema();
+            break;
           case "schema":
             result = await database.schema();
             break;

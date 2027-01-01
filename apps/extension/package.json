@@ -718,6 +718,12 @@
         "title": "Datsumi: Results",
         "order": 0,
         "properties": {
+          "datsumi.production.confirmWrites": {
+            "type": "boolean",
+            "scope": "application",
+            "default": true,
+            "description": "Confirm detected SQL writes on production connections. Destructive DDL and unfiltered updates or deletes still prompt during a session unlock. Use database permissions for enforcement."
+          },
           "datsumi.results.reuseTabs": {
             "type": "boolean",
             "default": true,

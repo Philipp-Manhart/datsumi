@@ -267,6 +267,9 @@ describe("SQLite workbench", () => {
       resourceId: id(),
       changes: [{ kind: "update" as const, original, values: { name: "what? 'quote'" } }],
     };
+    const masked = database.changeRows({ ...changes, parameterizedPreview: true }, false);
+    expect(masked[0]).toContain("IS ?");
+    expect(masked[0]).not.toContain("hello");
     const preview = database.changeRows(changes, false);
     expect(preview[0]).toContain("'what? ''quote''' ");
     expect(execute('SELECT name FROM "odd""table" WHERE id=1')).toMatchObject({

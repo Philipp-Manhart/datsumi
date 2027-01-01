@@ -40,23 +40,37 @@ export function editableResult(
     return { reason: "Run one SELECT statement to edit its captured rows." };
   const last = tokens.at(-1);
   const sources = sqlContext(query, last?.value === ";" ? last.start : query.length).tables;
-  // Drivers without column-origin metadata may edit only an unambiguous SELECT *.
-  // Never infer origins from output labels: computed expressions can reuse real names.
+  // Without origin metadata accept only a literal list of unaliased column identifiers.
+  const from = tokens.findIndex((t) => t.kind === "word" && t.value.toUpperCase() === "FROM");
+  const projection = tokens.slice(1, from);
+  const directColumns =
+    from > 1 &&
+    projection.length === result.columns.length * 2 - 1 &&
+    projection.every((token, i) =>
+      i % 2 === 1
+        ? token.kind === "symbol" && token.value === ","
+        : (token.kind === "word" || token.kind === "identifier") &&
+          token.value === result.columns[i / 2],
+    );
+  const start = from + 1;
   const star =
     tokens[1]?.kind === "symbol" &&
     tokens[1].value === "*" &&
     tokens[2]?.kind === "word" &&
     tokens[2].value.toUpperCase() === "FROM";
-  let afterSource = 3;
+  let afterSource = start;
   while (tokens[afterSource]?.kind === "word" || tokens[afterSource]?.kind === "identifier") {
     afterSource++;
     if (tokens[afterSource]?.value !== ".") break;
     afterSource++;
   }
   const directSource =
-    ["word", "identifier"].includes(tokens[3]?.kind ?? "") && tokens[afterSource]?.value !== "(";
+    ["word", "identifier"].includes(tokens[start]?.kind ?? "") &&
+    tokens[afterSource]?.value !== "(";
   const qualifiedSource =
-    tokens[4]?.value === "." && ["word", "identifier"].includes(tokens[5]?.kind ?? "");
+    afterSource === start + 3 &&
+    tokens[start + 1]?.value === "." &&
+    tokens[start + 1]?.kind === "symbol";
   const serverTables = schema.filter(
     (info) =>
       info.driverId &&
@@ -66,10 +80,24 @@ export function editableResult(
   if (serverTables.length && !qualifiedSource)
     return {
       reason:
-        "Use a schema-qualified SELECT * (for example SELECT * FROM main.customers) or open the table tab. Unqualified results cannot prove their edit target.",
+        "Use a schema-qualified table (for example SELECT * FROM main.customers) or open the table tab. Unqualified results cannot prove their edit target.",
     };
+  const eligible = (info: TableInfo) => {
+    const keys = info.columns.filter((c) => c.primaryKey);
+    return (
+      keys.length > 0 &&
+      keys.every((c) => result.columns.includes(c.name)) &&
+      new Set(result.columns).size === result.columns.length &&
+      result.columns.every((name) => info.columns.some((c) => c.name === name)) &&
+      (result.columns.length === info.columns.length ||
+        (directColumns &&
+          info.columns.some(
+            (c) => !c.primaryKey && !c.generated && result.columns.includes(c.name),
+          )))
+    );
+  };
   if (
-    star &&
+    (star || directColumns) &&
     directSource &&
     qualifiedSource &&
     sources.length === 1 &&
@@ -79,9 +107,16 @@ export function editableResult(
     if (
       info.editable &&
       info.kind === "table" &&
-      result.columns.length === info.columns.length &&
-      new Set(result.columns).size === result.columns.length &&
-      info.columns.every((column) => result.columns.includes(column.name))
+      info.schema === tokens[start]?.value &&
+      info.name === sources[0] &&
+      (!tokens[afterSource] ||
+        tokens[afterSource]?.kind === "word" ||
+        tokens[afterSource]?.kind === "identifier" ||
+        tokens[afterSource]?.value === ";") &&
+      !tokens
+        .slice(afterSource)
+        .some((t) => t.scope === 0 && t.kind === "symbol" && t.value === ",") &&
+      eligible(info)
     )
       return {
         info,
@@ -98,14 +133,14 @@ export function editableResult(
   if (!table?.editable) return { reason: "Editing requires a writable table with a primary key." };
   if (
     !metadata ||
-    metadata.length !== table.columns.length ||
-    new Set(result.columns).size !== metadata.length ||
-    metadata.some((column) => column.sourceColumn !== column.name) ||
-    table.columns.some((column) => !result.columns.includes(column.name))
+    metadata.length !== result.columns.length ||
+    !eligible(table) ||
+    metadata.some(
+      (column, i) => column.sourceColumn !== column.name || column.name !== result.columns[i],
+    )
   )
     return {
-      reason:
-        "Include all original table columns without aliases to edit this result safely (SELECT *).",
+      reason: "Include the full primary key and unaliased base columns to edit this result.",
     };
   return {
     info: table,
@@ -189,4 +224,63 @@ export function updateSnapshot(
         : [];
     }),
   };
+}
+
+// Omitted columns never enter the webview. Keep the complete baseline from review until commit.
+export async function reviewProjection(
+  info: TableInfo,
+  columns: readonly string[],
+  changes: readonly RowChange[],
+  browse: (request: TablePageRequest) => Promise<TablePage>,
+): Promise<readonly RowChange[]> {
+  if (columns.length === info.columns.length) return changes;
+  const reviewed: RowChange[] = [];
+  let bytes = 0;
+  const keys = info.columns.filter((c) => c.primaryKey);
+  for (const change of changes) {
+    const original = change.original;
+    if (
+      !original ||
+      !keys.length ||
+      keys.some((c) => original[c.name] == null) ||
+      Object.keys(change.values).some((name) => !columns.includes(name))
+    )
+      throw new Error("Projected edits require complete keys and visible columns.");
+    // Read sequentially to bound the number of outstanding driver requests.
+    // oxlint-disable-next-line no-await-in-loop
+    const page = await browse({
+      resourceId: info.resourceId,
+      offset: 0,
+      limit: 2,
+      filters: keys.map((c) => ({ column: c.name, operator: "=", value: original[c.name]! })),
+    });
+    const row = page.result.rows[0];
+    if (
+      !row ||
+      page.hasMore ||
+      page.result.truncated ||
+      page.result.rows.length !== 1 ||
+      page.result.columns.length !== info.columns.length ||
+      !info.columns.every((c) => page.result.columns.includes(c.name))
+    )
+      throw new Error("Cannot verify the complete row. Run the SELECT again.");
+    const full = Object.fromEntries(page.result.columns.map((name, i) => [name, row[i]!]));
+    if (
+      columns.some((name) => JSON.stringify(original[name]) !== JSON.stringify(full[name])) ||
+      Object.values(full).some(
+        (v) => v === undefined || (v && typeof v === "object" && v.type !== "integer"),
+      )
+    )
+      throw new Error(
+        "Row changed or contains shortened or unsupported data. Run the SELECT again.",
+      );
+    bytes += Buffer.byteLength(JSON.stringify(full));
+    if (bytes > 8 * 1024 * 1024)
+      throw new Error("Projected edit review exceeds 8 MiB. Review fewer rows.");
+    reviewed.push({
+      ...change,
+      original: full,
+    });
+  }
+  return reviewed;
 }

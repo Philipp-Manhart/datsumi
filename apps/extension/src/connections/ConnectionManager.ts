@@ -92,9 +92,11 @@ function isProfile(value: unknown): value is ConnectionProfile {
 export class ConnectionManager {
   private readonly uncertainWrites = new Set<string>();
   private profiles: ConnectionProfile[];
+  private readonly unlocked = new WeakSet<OpenConnection>();
   private readonly sessions = new Map<string, Promise<OpenConnection>>();
   private disposed = false;
   private readonly starts = new Map<string, AbortController>();
+  private readonly inspections = new Map<AbortController, string>();
   private readonly suspended = new Set<string>();
 
   constructor(
@@ -379,6 +381,7 @@ export class ConnectionManager {
     const alreadySuspended = this.suspended.has(id);
     this.suspended.add(id);
     try {
+      for (const [controller, owner] of this.inspections) if (owner === id) controller.abort();
       this.starts.get(id)?.abort();
       const pending = this.sessions.get(id);
       this.sessions.delete(id);
@@ -402,15 +405,40 @@ export class ConnectionManager {
         "Browse-only mode blocks queries and edits. Change it in connection settings.",
       );
   }
+  async explainIsolated(
+    id: string,
+    text: string,
+    signal: DriverCancellation,
+  ): Promise<QueryResult> {
+    this.requireQueries(id);
+    return this.withInspection(this.get(id), signal, async (driver, session, token) => {
+      if (!driver.inspectQuery) throw new Error("Plan inspection unavailable.");
+      return driver.inspectQuery(session, { text, explain: true, maxRows: 1000 }, token);
+    });
+  }
   async execute(
     id: string,
     request: QueryRequest,
     signal?: DriverCancellation,
+    confirm?: (unlocked: boolean) => Promise<"once" | "session" | undefined>,
   ): Promise<QueryResult> {
     this.requireQueries(id);
     return this.operation(
       id,
-      (driver, session) => driver.execute(session, request, signal),
+      async (driver, session, connection) => {
+        if (confirm && this.viewText("environment:" + id) === "production") {
+          const answer = await confirm(this.unlocked.has(connection));
+          if (
+            !answer ||
+            signal?.isCancellationRequested ||
+            (await this.sessions.get(id)) !== connection
+          )
+            throw new Error("Production query cancelled.");
+          this.requireQueries(id);
+          if (answer === "session") this.unlocked.add(connection);
+        }
+        return driver.execute(session, request, signal);
+      },
       signal,
     );
   }
@@ -448,6 +476,14 @@ export class ConnectionManager {
         return driver.readCell(session, request, signal);
       },
       signal,
+    );
+  }
+  async invalidateSchemas(): Promise<void> {
+    await Promise.all(
+      [...this.sessions.values()].map(async (pending) => {
+        const connection = await pending.catch(() => undefined);
+        if (connection) await connection.driver.invalidateSchema?.(connection.session);
+      }),
     );
   }
   async schema(id: string, signal?: DriverCancellation) {
@@ -550,9 +586,56 @@ export class ConnectionManager {
   }
   async dispose(): Promise<void> {
     this.disposed = true;
+    for (const controller of this.inspections.keys()) controller.abort();
     for (const controller of this.starts.values()) controller.abort();
     await Promise.all([...this.sessions.keys()].map((id) => this.disconnect(id)));
     this.credentials?.dispose();
+  }
+  /** A one-use worker and tunnel, never the editor session or its open transaction. */
+  async withInspection<T>(
+    profile: ConnectionProfile,
+    signal: DriverCancellation,
+    read: (driver: DatabaseDriver, session: unknown, signal: DriverCancellation) => Promise<T>,
+  ): Promise<T> {
+    const controller = new AbortController();
+    const token = abortCancellation(controller.signal);
+    const check = () => {
+      this.ensureTrusted();
+      if (
+        this.disposed ||
+        signal.isCancellationRequested ||
+        token.isCancellationRequested ||
+        this.suspended.has(profile.id) ||
+        this.get(profile.id) !== profile
+      )
+        throw new Error("Inspection cancelled.");
+    };
+    check();
+    const subscription = signal.onCancellationRequested(() => controller.abort());
+    this.inspections.set(controller, profile.id);
+    try {
+      const local = profile.driverId === "sqlite" || profile.driverId === "duckdb";
+      // Resolve against the original credential binding before overriding the access mode.
+      const password = local ? undefined : await this.credentials?.resolve(profile);
+      check();
+      const isolated = {
+        ...profile,
+        id: randomUUID(),
+        configuration: { ...profile.configuration, readOnly: true },
+      };
+      const connection = await this.createConnection(isolated, password, token, true);
+      try {
+        check();
+        const result = await read(connection.driver, connection.session, token);
+        check();
+        return result;
+      } finally {
+        await this.closeConnection(connection);
+      }
+    } finally {
+      this.inspections.delete(controller);
+      subscription.dispose();
+    }
   }
   private async open(id: string, signal?: DriverCancellation): Promise<OpenConnection> {
     this.ensureTrusted();
@@ -627,6 +710,7 @@ export class ConnectionManager {
     profile: ConnectionProfile,
     password?: string,
     signal?: DriverCancellation,
+    inspection = false,
   ): Promise<OpenConnection> {
     const driver = this.registry.get(profile.driverId);
     if (!driver) throw new Error(`Driver unavailable: ${profile.driverId}`);
@@ -657,7 +741,11 @@ export class ConnectionManager {
       }
       session = await driver.connect(
         profile,
-        { ...configuration, ...(tunnel ? { tunnelPort: tunnel.port } : {}) },
+        {
+          ...configuration,
+          ...(inspection && profile.driverId !== "sqlite" ? { inspection: true } : {}),
+          ...(tunnel ? { tunnelPort: tunnel.port } : {}),
+        },
         token,
       );
       connected = true;
@@ -682,12 +770,12 @@ export class ConnectionManager {
   }
   private async operation<T>(
     id: string,
-    action: (driver: DatabaseDriver, session: unknown) => Promise<T>,
+    action: (driver: DatabaseDriver, session: unknown, connection: OpenConnection) => Promise<T>,
     signal?: DriverCancellation,
   ): Promise<T> {
     const connection = await this.open(id, signal);
     try {
-      return await action(connection.driver, connection.session);
+      return await action(connection.driver, connection.session, connection);
     } catch (error) {
       if (connection.tunnel?.closed && !signal?.isCancellationRequested)
         throw new Error(

@@ -1,6 +1,7 @@
 /* oxlint-disable typescript/no-unsafe-type-assertion -- The private host/worker IPC pairs each method with its typed payload; configuration and operations validate their fields before use. */
 import type {
   CellRequest,
+  InspectionRequest,
   QueryRequest,
   TableChanges,
   TableExport,
@@ -17,10 +18,12 @@ import {
 import { ServerDatabase } from "./database";
 export function serve(
   driver: ServerDriver,
-  connect: (config: ServerConfiguration & { password: string }) => Promise<Backend>,
+  connect: (
+    config: ServerConfiguration & { password: string; inspection?: boolean },
+  ) => Promise<Backend>,
 ): void {
   serveDatabase(async (raw) => {
-    const { password, tunnelPort, ...settings } = raw;
+    const { password, tunnelPort, inspection, ...settings } = raw;
     if (typeof password !== "string") throw new Error("A password is required.");
     if (
       tunnelPort !== undefined &&
@@ -36,6 +39,7 @@ export function serve(
       await connect({
         ...config,
         password,
+        inspection: inspection === true,
         ...(typeof tunnelPort === "number" ? { tunnelPort } : {}),
       }),
       config,
@@ -45,6 +49,7 @@ export function serve(
 export function serveDatabase(
   open: (raw: Record<string, unknown>) => Promise<ServerDatabase>,
 ): void {
+  let inspecting = false;
   let database: ServerDatabase | undefined,
     password = "";
   let queue = Promise.resolve();
@@ -56,15 +61,26 @@ export function serveDatabase(
           const raw = message.payload as Record<string, unknown>;
           if (typeof raw.password !== "string") throw new Error("A password is required.");
           password = raw.password;
+          inspecting = raw.inspection === true;
           database = await open(raw);
+          if (inspecting) await database.beginInspection();
         } else {
           if (!database) throw new Error("Database connection is not open.");
+          if (inspecting && message.method !== "schema" && message.method !== "inspectQuery")
+            throw new Error("Inspection sessions only accept schema and read requests.");
           switch (message.method) {
+            case "inspectQuery":
+              if (!inspecting) throw new Error("An isolated inspection session is required.");
+              result = await database.inspectQuery(message.payload as InspectionRequest);
+              break;
             case "transactionState":
               result = await database.transactionState();
               break;
             case "execute":
               result = await database.execute(message.payload as QueryRequest);
+              break;
+            case "invalidateSchema":
+              database.invalidateSchema();
               break;
             case "schema":
               result = await database.schema();

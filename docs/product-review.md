@@ -17,10 +17,10 @@ Native tests validate formatter/provider behavior and real connection workflows.
 ## Highest-value remaining work
 
 1. **Optional recovery for pending edits.** Undo/redo and row revert exist; reload recovery does not. A recovery feature needs an explicit retention choice because staged values can be sensitive. Recovery must never automatically execute writes.
-2. **Editing projected SQL results safely.** The current conservative rule requires all original columns from a single base table without aliases. Support common primary-keyed projections next, keeping joins, aggregates and ambiguous origins read-only.
+2. **Editing projected SQL results safely.** Direct keyed projections now support reviewed updates with full-row conflict checks. Keep joins, aggregates and ambiguous origins read-only.
 3. **SQLite creation and backup.** Opening existing files works. Add a deliberate new-database action and SQLite's backup API rather than copying a live file without its WAL.
-4. **Deeper SQL semantics and plans.** Basic hover, schema definitions, FK JOIN suggestions and error locations now exist. Better CTE/subquery semantics, real server DDL retrieval, and SQL Server plans would be incremental improvements.
-5. **Large datasets and external changes.** Seek/keyset paging and better feedback about outside writes would help. Preserve the difference between a captured query result and live database-wide operations.
+4. **Deeper SQL semantics and plans.** Basic hover, schema definitions, FK JOIN suggestions and error locations now exist. SQL Server estimated plans and Oracle cached plans use isolated inspection. Better CTE/subquery semantics and real server DDL retrieval remain opportunities.
+5. **Large datasets and external changes.** Sequential single-integer-key paging is available on selected engines. Composite-key seeking and better feedback about outside writes would help. Preserve the difference between a captured query result and live database-wide operations.
 6. **Broader NoSQL workflows only on demand.** MongoDB insert/delete and transactions, Redis collections editing/Cluster, and provider-specific authentication need dedicated tests and UI. Initial support deliberately covers browsing and reviewed updates.
 
 ## Deliberate limits to keep

@@ -229,3 +229,23 @@ it("keeps browsing available while blocking query and mutation dispatch in brows
   expect(driver.execute).not.toHaveBeenCalled();
   await expect(manager.resources(id)).resolves.toEqual([]);
 });
+
+it("binds production write approval to one live session and never executes a cancelled write", async () => {
+  const { manager, driver } = fixture();
+  const { id } = await manager.addSqlite("/tmp/production.db", false);
+  vi.spyOn(manager, "viewText").mockImplementation((key) =>
+    key.startsWith("environment:") ? "production" : "",
+  );
+  const sql = { language: "sql" as const, text: "UPDATE t SET x=1 WHERE id=1" };
+  const confirm = vi.fn<(unlocked: boolean) => Promise<"once" | "session" | undefined>>(
+    async () => "session",
+  );
+  await manager.execute(id, sql, undefined, confirm);
+  await manager.execute(id, sql, undefined, confirm);
+  await manager.disconnect(id);
+  confirm.mockResolvedValueOnce(undefined);
+  await expect(manager.execute(id, sql, undefined, confirm)).rejects.toThrow("cancelled");
+  expect(confirm.mock.calls).toEqual([[false], [true], [false]]);
+  expect(driver.execute).toHaveBeenCalledTimes(2);
+  await manager.dispose();
+});

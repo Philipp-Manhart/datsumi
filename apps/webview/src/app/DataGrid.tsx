@@ -1532,7 +1532,10 @@ export function DataGrid({
               are distinct.
             </p>
             {state.tableInfo?.columns
-              .filter((col) => !col.generated)
+              .filter(
+                (col) =>
+                  !col.generated && (edit.kind === "insert" || table.columns.includes(col.name)),
+              )
               .map((col) => {
                 const value = edit.values[col.name];
                 const type =

@@ -709,7 +709,8 @@ export function activate(context: ExtensionContext): void {
     await vscode.commands.executeCommand("datsumi.connections.focus");
     return profile;
   });
-  register("datsumi.refreshConnections", () => {
+  register("datsumi.refreshConnections", async () => {
+    await connections.invalidateSchemas();
     sql.invalidate();
     tree.refresh();
   });
@@ -1003,21 +1004,21 @@ export function activate(context: ExtensionContext): void {
     if (explain && !/^(?:\s|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*(?:SELECT|WITH)\b/i.test(text))
       throw new Error("Explain Query Plan supports SELECT/WITH queries.");
     const driver = connections.get(id).driverId;
-    if (explain && (driver === "mssql" || driver === "oracle"))
-      throw new Error("Query plans are not available for this engine yet. Run the query normally.");
+    const isolatedPlan = explain && (driver === "mssql" || driver === "oracle");
     if (explain && connections.get(id).family !== "relational")
       throw new Error("Use the database query editor for this engine.");
-    await queryResults.execute(
+    const error = await queryResults.execute(
       id,
-      explain
+      explain && !isolatedPlan
         ? `${["sqlite", "libsql", "turso"].includes(driver) ? "EXPLAIN QUERY PLAN" : "EXPLAIN"} ${text}`
         : text,
       newResult ||
         explain ||
         !vscode.workspace.getConfiguration("datsumi").get<boolean>("results.reuseTabs", true),
       privateQuery,
+      isolatedPlan,
     );
-    if (editor.document.languageId === "sql") sql.diagnose(editor, text, queryResults.lastError);
+    if (editor.document.languageId === "sql") sql.diagnose(editor, text, error);
     sql.invalidate(id);
     tree.refresh();
     updateStatus();

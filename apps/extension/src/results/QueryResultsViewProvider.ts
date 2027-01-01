@@ -7,9 +7,16 @@ import type { ConnectionManager } from "../connections/ConnectionManager";
 import { saveEditDraft } from "../data/editDraft";
 import { saveResult } from "../data/files";
 import { resultSettings, defaultPageSize, userSetting } from "../settings";
+import { productionRisk } from "../sql/production";
 import type { QueryHistory } from "../sql/QueryHistory";
 import { compareResults } from "./compareResults";
-import { rowIdentity, editableResult, refreshedChanges, updateSnapshot } from "./editableResult";
+import {
+  reviewProjection,
+  rowIdentity,
+  editableResult,
+  refreshedChanges,
+  updateSnapshot,
+} from "./editableResult";
 import { QueryResultsStore, validateResultTitle } from "./QueryResultsStore";
 import type { PanelActions } from "./ResultsPanel";
 import { initializeResultsWebview } from "./webview";
@@ -21,11 +28,12 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
   private readonly store = new QueryResultsStore(
     Math.max(8, Math.min(128, userSetting<number>("results.maxRetainedMiB", 128))) * 1024 * 1024,
   );
-  private running = false;
-  lastError: string | undefined;
-  private pending:
-    | { id: string; connectionId: string; cancellation: vscode.CancellationTokenSource }
-    | undefined;
+  private readonly reviewed = new WeakMap<object, readonly import("@datsumi/core").RowChange[]>();
+  private readonly running = new Set<string>();
+  private readonly pending = new Map<
+    string,
+    { id?: string; cancellation: vscode.CancellationTokenSource }
+  >();
   private readonly resolvedEmitter = new vscode.EventEmitter<vscode.WebviewView>();
 
   constructor(
@@ -81,7 +89,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
           }
           case "table/stage":
             if (
-              !this.running &&
+              !this.running.has(this.store.editTarget(message.resultId)?.connectionId ?? "") &&
               message.resultId &&
               this.store.editTarget(message.resultId)?.info?.editable
             )
@@ -183,33 +191,35 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
     text: string,
     newResult = false,
     privateQuery = false,
-  ): Promise<void> {
-    if (this.store.hasEdits()) {
+    isolatedPlan = false,
+  ): Promise<string | undefined> {
+    if (this.store.hasEdits(connectionId)) {
       void vscode.window.showInformationMessage(
         "Commit or discard pending result edits before running another query.",
       );
-      return;
+      return undefined;
     }
-    if (this.running) {
+    if (this.running.has(connectionId)) {
       void vscode.window.showInformationMessage(
         "A query is already running. Wait for it to finish or cancel it from the progress notification.",
       );
-      return;
+      return undefined;
     }
-    this.lastError = undefined;
-    this.running = true;
+    this.running.add(connectionId);
     let id: string | undefined;
     const cancellation = new vscode.CancellationTokenSource();
+    this.pending.set(connectionId, { cancellation });
     try {
       const record = !privateQuery && (await this.history?.choosePrivacy(connectionId));
       await this.revealView();
+      if (cancellation.token.isCancellationRequested) return undefined;
       id = this.store.begin(
         connectionId,
         this.connections.displayName?.(connectionId) ?? this.connections.get(connectionId).name,
         text,
         !newResult,
       );
-      this.pending = { id, connectionId, cancellation };
+      this.pending.set(connectionId, { id, cancellation });
       this.send();
       const started = performance.now();
       let result;
@@ -223,6 +233,12 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
           async (_progress, token) => {
             const listener = token.onCancellationRequested(() => cancellation.cancel());
             try {
+              if (isolatedPlan)
+                return await this.connections.explainIsolated(
+                  connectionId,
+                  text,
+                  cancellation.token,
+                );
               return await this.connections.execute(
                 connectionId,
                 {
@@ -232,6 +248,29 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
                   captureAll: true,
                 },
                 cancellation.token,
+                async (unlocked) => {
+                  if (
+                    this.connections.get(connectionId).family !== "relational" ||
+                    !userSetting("production.confirmWrites", true)
+                  )
+                    return "once";
+                  const risk = productionRisk(text);
+                  if (!risk || (unlocked && risk === "write")) return "once";
+                  const detail =
+                    risk === "destructive"
+                      ? "Destructive DDL may remove data or change the schema."
+                      : risk === "unfiltered"
+                        ? "UPDATE or DELETE without a matching WHERE may affect every row."
+                        : "This statement may change production data.";
+                  const unlock = "Allow writes for this session";
+                  const answer = await vscode.window.showWarningMessage(
+                    `Run SQL on ${this.connections.displayName(connectionId)}?`,
+                    { modal: true, detail: detail + "\n\n" + text.slice(0, 1000) },
+                    "Run once",
+                    ...(risk === "write" ? [unlock] : []),
+                  );
+                  return answer === unlock ? "session" : answer === "Run once" ? "once" : undefined;
+                },
               );
             } finally {
               listener.dispose();
@@ -272,6 +311,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
           );
         throw error;
       }
+      if (!this.store.editTarget(id)) return undefined;
       this.store.complete(
         id,
         result.kind === "table"
@@ -284,6 +324,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
       );
       this.store.page(id, 0, defaultPageSize());
       if (result.kind === "table" && result.additionalResults?.length) {
+        const active = this.store.state().activeResultId;
         for (const extra of result.additionalResults) {
           try {
             const extraId = this.store.begin(
@@ -300,8 +341,13 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
             break;
           }
         }
+        if (active && active !== id) this.store.select(active);
       }
-      if (result.kind === "table" && this.connections.get(connectionId).family === "relational") {
+      if (
+        !isolatedPlan &&
+        result.kind === "table" &&
+        this.connections.get(connectionId).family === "relational"
+      ) {
         try {
           const schema = await this.connections.schema(connectionId);
           const editing = editableResult(text, result, schema);
@@ -315,14 +361,16 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
           );
         }
       }
+      return undefined;
     } catch (error) {
       if (!id) throw error;
-      this.lastError = error instanceof Error ? error.message : String(error);
-      this.store.fail(id, this.lastError);
+      const message = error instanceof Error ? error.message : String(error);
+      this.store.fail(id, message);
+      return message;
     } finally {
       cancellation.dispose();
-      this.pending = undefined;
-      this.running = false;
+      this.pending.delete(connectionId);
+      this.running.delete(connectionId);
       this.send();
     }
   }
@@ -410,16 +458,23 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
       { type: "table/changes" | "table/discard" }
     >,
   ): Promise<void> {
-    if (this.running || !message.resultId) return;
+    if (!message.resultId) return;
     const entry = this.store.editTarget(message.resultId),
       info = entry?.info;
-    if (!entry || !info?.editable || entry.result?.kind !== "table") return;
+    if (
+      !entry ||
+      this.running.has(entry.connectionId) ||
+      !info?.editable ||
+      entry.result?.kind !== "table"
+    )
+      return;
     if (message.type === "table/discard") {
+      this.reviewed.delete(entry);
       this.store.editState(entry.id, [], []);
       this.send();
       return;
     }
-    this.running = true;
+    this.running.add(entry.connectionId);
     this.store.editingBusy(entry.id, true);
     this.send();
     try {
@@ -463,11 +518,23 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
         );
         if (!accepted || this.store.editTarget(entry.id) !== entry) return;
       }
+      const changes = message.apply
+        ? this.reviewed.get(entry)
+        : await reviewProjection(info, source.columns, message.changes, (request) =>
+            this.connections.browse(entry.connectionId, request),
+          );
+      if (!changes) throw new Error("Review the current changes before committing.");
       const preview = await this.connections.changeRows(
         entry.connectionId,
-        { resourceId: info.resourceId, changes: message.changes },
+        {
+          resourceId: info.resourceId,
+          changes,
+          ...(source.columns.length < info.columns.length ? { parameterizedPreview: true } : {}),
+        },
         message.apply,
       );
+      if (message.apply) this.reviewed.delete(entry);
+      else this.reviewed.set(entry, changes);
       this.store.editState(
         entry.id,
         message.apply ? [] : message.changes,
@@ -496,7 +563,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
         this.store.editState(entry.id, entry.staged ?? [], []);
       this.store.fail(entry.id, error instanceof Error ? error.message : String(error));
     } finally {
-      this.running = false;
+      this.running.delete(entry.connectionId);
       entry.busy = false;
       this.send();
     }
@@ -584,7 +651,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
     const target = this.store.renameTarget(resultId);
     if (!target) return;
     if (this.store.editTarget(target.id)?.staged?.length) {
-      if (this.running) {
+      if (this.running.has(this.store.editTarget(target.id)?.connectionId ?? "")) {
         void vscode.window.showInformationMessage("Wait for the current commit to finish.");
         return;
       }
@@ -595,12 +662,12 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
       );
       if (!discard) return;
     }
-    if (this.pending?.id === target.id) this.pending.cancellation.cancel();
+    for (const job of this.pending.values()) if (job.id === target.id) job.cancellation.cancel();
     this.store.close(target.id);
     this.send();
   }
   clearConnection(connectionId: string): void {
-    if (this.pending?.connectionId === connectionId) this.pending.cancellation.cancel();
+    this.pending.get(connectionId)?.cancellation.cancel();
     this.store.clearConnection(connectionId);
     this.send();
   }
@@ -629,7 +696,7 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
       });
   }
   dispose(): void {
-    this.pending?.cancellation.cancel();
+    for (const job of this.pending.values()) job.cancellation.cancel();
     for (const subscription of this.subscriptions) subscription.dispose();
     this.view = undefined;
     this.resolvedEmitter.dispose();

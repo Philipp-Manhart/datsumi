@@ -412,10 +412,11 @@ export class SqliteDatabase {
       }
       let index = 0;
       // Values are substituted only for review, never used to execute the SQL.
-      const preview =
-        text.replace(/"(?:[^"]|"")*"|\?/g, (token) =>
-          token === "?" ? literal(args[index++]!) : token,
-        ) + ";";
+      const preview = request.parameterizedPreview
+        ? text + ";"
+        : text.replace(/"(?:[^"]|"")*"|\?/g, (token) =>
+            token === "?" ? literal(args[index++]!) : token,
+          ) + ";";
       return { text, args, preview, kind: change.kind };
     });
     if (apply) {

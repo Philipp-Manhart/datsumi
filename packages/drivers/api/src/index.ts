@@ -12,6 +12,7 @@ import type {
   DatabaseResource,
   DriverCancellation,
   QueryRequest,
+  InspectionRequest,
   QueryResult,
   TablePageRequest,
   TablePage,
@@ -26,6 +27,12 @@ export interface DatabaseDriver<TConfiguration = unknown, TSession = unknown> {
     configuration: TConfiguration,
     signal?: DriverCancellation,
   ): Promise<TSession>;
+
+  inspectQuery?(
+    session: TSession,
+    request: InspectionRequest,
+    signal?: DriverCancellation,
+  ): Promise<QueryResult>;
 
   execute(
     session: TSession,
@@ -48,6 +55,7 @@ export interface DatabaseDriver<TConfiguration = unknown, TSession = unknown> {
   ): Promise<TablePage>;
 
   readCell?(session: TSession, request: CellRequest, signal?: DriverCancellation): Promise<string>;
+  invalidateSchema?(session: TSession): Promise<void>;
   schema?(session: TSession, signal?: DriverCancellation): Promise<readonly TableInfo[]>;
   changeRows?(
     session: TSession,

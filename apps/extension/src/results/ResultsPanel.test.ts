@@ -312,7 +312,18 @@ describe("editable query-result host", () => {
         },
       },
     } as unknown as WebviewView);
+    const other = await manager.addSqlite("/tmp/second.db", false);
+    const slow = Promise.withResolvers<ReturnType<typeof table>>();
+    execute.mockImplementationOnce(() => slow.promise);
+    const first = provider.execute(other.id, "SELECT 1");
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledTimes(1));
+    await provider.execute(other.id, "SELECT 2");
+    expect(execute).toHaveBeenCalledTimes(1);
     await provider.execute(profile.id, "SELECT * FROM customers");
+    const active = webviewResponseSchema.parse(mock.states.at(-1)).activeResultId;
+    slow.resolve(table());
+    await first;
+    expect(webviewResponseSchema.parse(mock.states.at(-1)).activeResultId).toBe(active);
     const latest = () => webviewResponseSchema.parse(mock.states.at(-1));
     expect(latest().tableInfo?.editable).toBe(true);
     const resultId = latest().activeResultId!;

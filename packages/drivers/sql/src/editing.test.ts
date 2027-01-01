@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import type { TableInfo } from "@datsumi/core";
 import { describe, expect, it, vi } from "vitest";
 
@@ -38,8 +42,8 @@ function fixture(driver: ServerDriver | "duckdb", nested = false) {
     { run, close, inTransaction: async () => nested },
     { database: "db", readOnly: false },
   );
-  vi.spyOn(db, "schema").mockResolvedValue([info]);
-  return { db, run, close };
+  const schema = vi.spyOn(db, "schema").mockResolvedValue([info]);
+  return { db, run, close, schema };
 }
 describe("staged edit transaction boundaries", () => {
   it.each(["duckdb", "libsql", "turso"] as const)(
@@ -104,3 +108,93 @@ it("never retries after COMMIT acknowledgement is lost, even if rollback might a
   expect(run.mock.calls.filter(([text]) => text.startsWith("UPDATE"))).toHaveLength(1);
   expect(run.mock.calls.some(([text]) => text === "ROLLBACK")).toBe(false);
 });
+
+describe("server paging", () => {
+  it("sorts ties by key, seeks sequential integer pages and resets on jumps", async () => {
+    const { run, db, schema } = fixture("postgres");
+    schema.mockResolvedValue([
+      { ...info, columns: [{ ...info.columns[0]!, type: "integer" }, info.columns[1]!] },
+    ]);
+    run.mockResolvedValue([
+      {
+        columns: [],
+        rows: [
+          [3, "a"],
+          [4, "a"],
+        ],
+        affected: 0,
+        truncated: false,
+      },
+    ]);
+    const page = { resourceId: info.resourceId, offset: 0, limit: 1 };
+    await db.browse({ ...page, order: { column: "note", direction: "desc" } });
+    expect(run.mock.calls[0]?.[0]).toContain('ORDER BY "note" DESC, "id"');
+    await db.browse(page);
+    await db.browse({ ...page, offset: 1 });
+    expect(run.mock.calls[2]?.[0]).toContain('WHERE "id" > $1 ORDER BY "id" LIMIT 2 OFFSET 0');
+    expect(run.mock.calls[2]?.[1]).toEqual([3]);
+    await db.browse({ ...page, offset: 5 });
+    expect(run.mock.calls[3]?.[0]).toContain("OFFSET 5");
+  });
+  it("caches metadata until invalidated and scopes PostgreSQL catalog requests", async () => {
+    const { run, db, schema } = fixture("postgres");
+    schema.mockRestore();
+    await db.schema();
+    await db.schema();
+    expect(run).toHaveBeenCalledTimes(5);
+    await db.execute({ language: "sql", text: "ALTER TABLE items ADD COLUMN x INTEGER" });
+    await db.schema(info.resourceId);
+    expect(run).toHaveBeenCalledTimes(11);
+    for (const [text, values] of run.mock.calls.slice(-5)) {
+      expect(text).toContain("=$1 AND ");
+      expect(values).toEqual(["main", "items"]);
+    }
+  });
+});
+
+it.each([true, false])(
+  "exports multiple pages with one metadata lookup, preserving caller transactions (nested=%s)",
+  async (nested) => {
+    const { db, run, schema } = fixture("postgres", nested);
+    const directory = await mkdtemp(join(tmpdir(), "datsumi-export-"));
+    const path = join(directory, "rows.json");
+    try {
+      schema.mockResolvedValue([
+        { ...info, columns: [{ ...info.columns[0]!, type: "integer" }, info.columns[1]!] },
+      ]);
+      run.mockImplementation(async (text, values) => {
+        const next = values?.[0] === 500;
+        const rows = text.startsWith("SELECT")
+          ? Array.from({ length: next ? 1 : 501 }, (_, i) => [next ? 501 : i + 1, "same"])
+          : [];
+        return [
+          {
+            columns: [
+              { name: "id", dataType: "integer" },
+              { name: "note", dataType: "text" },
+            ],
+            rows,
+            affected: 0,
+            truncated: false,
+          },
+        ];
+      });
+      expect(
+        await db.export({
+          path,
+          format: "json",
+          request: { resourceId: info.resourceId, offset: 0, limit: 500 },
+        }),
+      ).toBe(501);
+      expect(schema).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(await readFile(path, "utf8"))).toEqual(
+        Array.from({ length: 501 }, (_, i) => ({ id: i + 1, note: "same" })),
+      );
+      expect(
+        run.mock.calls.map(([text]) => text).filter((text) => !text.startsWith("SELECT")),
+      ).toEqual(nested ? [] : ["BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY", "ROLLBACK"]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

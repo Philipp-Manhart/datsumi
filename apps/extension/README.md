@@ -35,7 +35,7 @@ Neon and Supabase use PostgreSQL connection presets. Check [driver capabilities 
 
 ## Write SQL and compare query results
 
-Get table and column suggestions from the active connection, format SQL and inspect SQLite or PostgreSQL query plans. Search captured rows, open the JSON inspector or compare two result tabs. In the grid, **Ctrl/Cmd+A** then **Ctrl/Cmd+C** copies all captured pages as TSV (use **Ctrl/Cmd+Shift+A** to include headers), or copy results directly as **Markdown**, **SQL INSERT**, or **JSON rows** from the grid menu.
+Get table and column suggestions from the active connection, format SQL and inspect query plans, including SQL Server estimated XML and available Oracle cached plans. Run queries on different connections concurrently. Search captured rows, open the JSON inspector or compare two result tabs. In the grid, **Ctrl/Cmd+A** then **Ctrl/Cmd+C** copies all captured pages as TSV (use **Ctrl/Cmd+Shift+A** to include headers), or copy results directly as **Markdown**, **SQL INSERT**, or **JSON rows** from the grid menu.
 
 Press **Down Arrow** on the last row to move to the first cell of the next page when **Next** is available. **Shift+Down Arrow** extends the selection within the current page.
 
@@ -63,6 +63,7 @@ Choose **View Relationships** to see how tables connect. Search for a table, foc
 
 - Keep credentials in memory or save them with VS Code SecretStorage. SSH tunnels support key or agent authentication and host-key verification.
 - Choose whether to save local, unencrypted query history. **Run Query Without History** skips a single entry. Saved collections are separate. With Remote SSH, WSL or containers, local data lives on the extension host.
+- Connections labeled **Production** prompt for detected SQL writes by default. A session unlock still prompts for destructive DDL and unfiltered updates or deletes.
 - **Browse-Only Mode** blocks queries and edits in Datsumi. Use a read-only database account to enforce permissions on the server.
 - **Optional SQLite tools for AI assistants.** Turn on `datsumi.agent.enabled` in User Settings to share opaque connection IDs. Review the file path and approve each schema request, query or query plan. Each request uses a separate read-only SQLite connection. Production is blocked by default. Results may be sent to your AI provider.
 

@@ -8,6 +8,7 @@ import type {
   DatabaseResource,
   ForeignKey,
   QueryRequest,
+  InspectionRequest,
   QueryResult,
   RowChange,
   TableChanges,
@@ -29,6 +30,7 @@ import {
   resourceId,
   whereFilters,
 } from "./dialect";
+import { inspectionSql } from "./inspection";
 type RecordRow = Record<string, string | number | boolean | null>;
 function scalar(value: CellValue | undefined): string | number | boolean | null {
   if (value && typeof value === "object") {
@@ -38,6 +40,14 @@ function scalar(value: CellValue | undefined): string | number | boolean | null 
   return value ?? null;
 }
 export class ServerDatabase {
+  private catalog: { expires: number; tables: TableInfo[] } | undefined;
+  private recentTable: { expires: number; info: TableInfo } | undefined;
+  private nextPage: { signature: string; offset: number; value: unknown } | undefined;
+  invalidateSchema(): void {
+    this.catalog = undefined;
+    this.recentTable = undefined;
+    this.nextPage = undefined;
+  }
   private writeOutcomeUnknown = false;
   constructor(
     readonly driver: ServerDriver | "duckdb",
@@ -59,8 +69,8 @@ export class ServerDatabase {
     if (!result) return { columns: [], rows: [], affected: 0, truncated: false };
     return result;
   }
-  private async records(text: string): Promise<RecordRow[]> {
-    const result = await this.raw(text);
+  private async records(text: string, values: readonly unknown[] = []): Promise<RecordRow[]> {
+    const result = await this.raw(text, values);
     if (result.truncated)
       throw new Error(
         "Schema metadata exceeds the supported capture limit. Use a more restricted database account.",
@@ -69,12 +79,68 @@ export class ServerDatabase {
       Object.fromEntries(result.columns.map((col, i) => [col.name.toLowerCase(), scalar(row[i])])),
     );
   }
+  async beginInspection(): Promise<void> {
+    // The worker is discarded after one operation. Never commit this transaction.
+    if (this.driver === "postgres") await this.raw("BEGIN READ ONLY");
+    if (this.driver === "mysql" || this.driver === "mariadb")
+      await this.raw("START TRANSACTION READ ONLY");
+    if (this.driver === "oracle") await this.raw("SET TRANSACTION READ ONLY");
+    // Remote SQLite HTTP servers reject PRAGMA query_only. Only the constrained
+    // SELECT grammar and static catalog queries are exposed on their isolated workers.
+  }
+  async inspectQuery(request: InspectionRequest): Promise<QueryResult> {
+    const sql = inspectionSql(this.driver, request.text);
+    let text = sql;
+    if (request.explain) {
+      if (this.driver === "mssql") await this.raw("SET SHOWPLAN_XML ON");
+      else if (this.driver === "oracle") {
+        // EXPLAIN PLAN writes PLAN_TABLE. Only look up an existing cursor in the current schema.
+        try {
+          const plan = await this.raw(
+            `SELECT p.child_number, p.id, p.parent_id, p.operation, p.options, p.object_name, p.cost, p.cardinality
+            FROM v$sql_plan p JOIN v$sql s ON s.sql_id = p.sql_id AND s.child_number = p.child_number
+            WHERE s.parsing_schema_name = USER AND DBMS_LOB.COMPARE(s.sql_fulltext, :1) = 0
+            ORDER BY p.child_number, p.id`,
+            [sql],
+          );
+          if (plan.rows.length)
+            return {
+              kind: "table",
+              columns: plan.columns.map((c) => c.name),
+              rows: plan.rows,
+              truncated: plan.truncated,
+            };
+        } catch {
+          /* The account may not have catalog privileges. */
+        }
+        return {
+          kind: "value",
+          value: {
+            note: "No accessible cached Oracle plan for this exact SQL. EXPLAIN PLAN would write to PLAN_TABLE.",
+          },
+        };
+      } else
+        text =
+          (this.driver === "libsql" || this.driver === "turso"
+            ? "EXPLAIN QUERY PLAN "
+            : "EXPLAIN ") + sql;
+    }
+    const result = await this.execute({ language: "sql", text });
+    if (result.kind !== "table") throw new Error("Expected a query result.");
+    return result;
+  }
   async execute(request: QueryRequest): Promise<QueryResult> {
     if (request.language !== "sql" || !request.text.trim())
       throw new Error("Enter a SQL statement.");
     if (Object.keys(request.parameters ?? {}).length)
       throw new Error("Named query parameters are not supported for server editor queries.");
     const start = performance.now();
+    this.nextPage = undefined;
+    if (
+      !/^\s*SELECT\b/i.test(request.text) ||
+      /;\s*\S|\b(?:CREATE|DROP|ALTER|RENAME|INTO)\b/i.test(request.text)
+    )
+      this.invalidateSchema();
     const results = await this.backend.run(request.text, [], request.captureAll);
     const tables = results.filter((result) => result.columns.length);
     if (!tables.length)
@@ -101,14 +167,48 @@ export class ServerDatabase {
       })),
     };
   }
-  async schema(): Promise<TableInfo[]> {
+  async schema(id?: string, fresh = false): Promise<TableInfo[]> {
+    if (!fresh && this.catalog && this.catalog.expires > Date.now()) return this.catalog.tables;
+    if (
+      id &&
+      !fresh &&
+      this.recentTable?.info.resourceId === id &&
+      this.recentTable.expires > Date.now()
+    )
+      return [this.recentTable.info];
+    const target = id ? parseResource(id) : undefined;
+    const scoped = target && ["postgres", "mysql", "mariadb"].includes(this.driver);
+    const tables = await this.loadSchema(scoped ? target : undefined);
+    const expires = Date.now() + 30000;
+    if (!scoped) this.catalog = { expires, tables };
+    else if (tables[0]) this.recentTable = { expires, info: tables[0] };
+    return tables;
+  }
+  private async loadSchema(target?: { schema: string; name: string }): Promise<TableInfo[]> {
     const queries = catalogQueries(this.driver);
-    // A backend connection is sequential, including metadata requests.
-    const tables = await this.records(queries.tables),
-      columns = await this.records(queries.columns),
-      keys = await this.records(queries.keys),
-      foreign = await this.records(queries.foreign),
-      indexes = await this.records(queries.indexes);
+    // Keep catalog ordering and bind identifiers as data. These prefixes match the fixed catalog queries.
+    const read = (key: keyof typeof queries) => {
+      const sql = queries[key];
+      if (!target) return this.records(sql);
+      const pg = this.driver === "postgres";
+      const prefix = pg
+        ? { tables: "", columns: "", keys: "t.", foreign: "s.", indexes: "s." }[key]
+        : { tables: "", columns: "", keys: "", foreign: "k.", indexes: "" }[key];
+      const system = pg && (key === "foreign" || key === "indexes");
+      const schema = system ? "s.nspname" : prefix + "table_schema";
+      const table = system ? "t.relname" : prefix + "table_name";
+      const predicate = ` AND ${schema}=${parameter(this.driver, 0)} AND ${table}=${parameter(this.driver, 1)}`;
+      const pos = sql.indexOf(" ORDER BY ");
+      return this.records(
+        pos < 0 ? sql + predicate : sql.slice(0, pos) + predicate + sql.slice(pos),
+        [target.schema, target.name],
+      );
+    };
+    const tables = await read("tables"),
+      columns = await read("columns"),
+      keys = await read("keys"),
+      foreign = await read("foreign"),
+      indexes = await read("indexes");
     return tables.map((table) => {
       const schema = String(table.schemaname),
         name = String(table.tablename);
@@ -208,9 +308,9 @@ export class ServerDatabase {
       })) ?? []
     );
   }
-  private async table(id: string): Promise<TableInfo> {
+  private async table(id: string, fresh = false): Promise<TableInfo> {
     parseResource(id);
-    const info = (await this.schema()).find((table) => table.resourceId === id);
+    const info = (await this.schema(id, fresh)).find((table) => table.resourceId === id);
     if (!info) throw new Error("Table is unavailable or permission was denied.");
     return info;
   }
@@ -236,6 +336,9 @@ export class ServerDatabase {
     return expression === name ? name : `${expression} AS ${name}`;
   }
   async browse(request: TablePageRequest): Promise<TablePage> {
+    return this.page(request, await this.table(request.resourceId));
+  }
+  private async page(request: TablePageRequest, info: TableInfo): Promise<TablePage> {
     if (
       !Number.isSafeInteger(request.offset) ||
       request.offset < 0 ||
@@ -244,40 +347,76 @@ export class ServerDatabase {
       request.limit > 500
     )
       throw new Error("Invalid page bounds.");
-    const info = await this.table(request.resourceId),
-      values: unknown[] = [];
-    const where = whereFilters(this.driver, info, request.filters ?? [], values);
+    const values: unknown[] = [];
+    let where = whereFilters(this.driver, info, request.filters ?? [], values);
     if (
       request.order &&
       (!info.columns.some((col) => col.name === request.order?.column) ||
         !["asc", "desc"].includes(request.order.direction))
     )
       throw new Error("Invalid sort column or direction.");
-    const ordered = request.order
-      ? `${quoteName(this.driver, request.order.column)} ${request.order.direction.toUpperCase()}`
-      : info.columns
-          .filter((col) => col.primaryKey)
-          .sort((a, b) => a.primaryKey - b.primaryKey)
-          .map((col) => quoteName(this.driver, col.name))
-          .join(", ") ||
-        (this.driver === "oracle"
-          ? "NULL"
-          : this.driver === "clickhouse"
-            ? info.columns
-                .filter((col) => !/blob|clob|json|array|map|struct|binary/i.test(col.type))
-                .slice(0, 1)
-                .map((col) => quoteName(this.driver, col.name))
-                .join(", ") || "NULL"
-            : "(SELECT NULL)");
+    const keys = info.columns
+      .filter((col) => col.primaryKey > 0)
+      .sort((a, b) => a.primaryKey - b.primaryKey);
+    const ordering = keys
+      .filter((col) => col.name !== request.order?.column)
+      .map((col) => quoteName(this.driver, col.name));
+    if (request.order)
+      ordering.unshift(
+        `${quoteName(this.driver, request.order.column)} ${request.order.direction.toUpperCase()}`,
+      );
+    const ordered =
+      ordering.join(", ") ||
+      (this.driver === "oracle"
+        ? "NULL"
+        : this.driver === "clickhouse"
+          ? info.columns
+              .filter((col) => !/blob|clob|json|array|map|struct|binary/i.test(col.type))
+              .slice(0, 1)
+              .map((col) => quoteName(this.driver, col.name))
+              .join(", ") || "NULL"
+          : "(SELECT NULL)");
+    // Only seek on unambiguous integer keys. Random jumps and other sorts retain offset semantics.
+    const key = keys.length === 1 ? keys[0] : undefined;
+    const seek =
+      key &&
+      (!request.order || request.order.column === key.name) &&
+      ["postgres", "mysql", "mariadb", "duckdb"].includes(this.driver) &&
+      /^(?:tinyint|smallint|mediumint|int|integer|bigint)\b/i.test(key.type)
+        ? key
+        : undefined;
+    const signature = JSON.stringify([
+      request.resourceId,
+      request.filters,
+      request.order,
+      request.limit,
+    ]);
+    let offset = request.offset;
+    const cursor = this.nextPage;
+    this.nextPage = undefined;
+    if (seek && cursor?.signature === signature && cursor.offset === offset) {
+      const predicate = `${quoteName(this.driver, seek.name)} ${request.order?.direction === "desc" ? "<" : ">"} ${parameter(this.driver, values.length)}`;
+      where = where ? `(${where}) AND ${predicate}` : predicate;
+      values.push(cursor.value);
+      offset = 0;
+    }
     const paging =
       this.driver === "mssql" || this.driver === "oracle"
-        ? `OFFSET ${request.offset} ROWS FETCH NEXT ${request.limit + 1} ROWS ONLY`
-        : `LIMIT ${request.limit + 1} OFFSET ${request.offset}`;
+        ? `OFFSET ${offset} ROWS FETCH NEXT ${request.limit + 1} ROWS ONLY`
+        : `LIMIT ${request.limit + 1} OFFSET ${offset}`;
     const result = await this.raw(
       `SELECT ${info.columns.map((col) => this.selectColumn(col)).join(", ")} FROM ${this.target(info)}${where ? ` WHERE ${where}` : ""} ORDER BY ${ordered} ${paging}`,
       values,
     );
     const hasMore = result.rows.length > request.limit || result.truncated;
+    if (seek && hasMore && !result.truncated) {
+      const value = result.rows[request.limit - 1]?.[info.columns.indexOf(seek)];
+      if (
+        (typeof value === "number" && Number.isSafeInteger(value)) ||
+        (typeof value === "string" && /^-?\d+$/.test(value))
+      )
+        this.nextPage = { signature, offset: request.offset + request.limit, value };
+    }
     return {
       result: {
         kind: "table",
@@ -419,7 +558,8 @@ export class ServerDatabase {
       throw new Error(
         "Write outcome unknown. Disconnect, reconnect and inspect fresh rows before reviewing a new edit batch. Do not retry the previous changes blindly.",
       );
-    const info = await this.table(request.resourceId);
+    const info = await this.table(request.resourceId, true);
+    this.nextPage = undefined;
     if (this.driver === "clickhouse")
       throw new Error(
         "ClickHouse grid edits are unavailable: this adapter cannot roll back an edit batch. No changes were sent.",
@@ -555,6 +695,25 @@ export class ServerDatabase {
   }
 
   async export(request: TableExport): Promise<number> {
+    const snapshot = (
+      {
+        postgres: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        duckdb: "BEGIN TRANSACTION",
+        mysql: "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+        mariadb: "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY",
+      } as Record<string, string>
+    )[this.driver];
+    const own = !!snapshot && (await this.transactionState()) === "idle";
+    if (own) await this.raw(snapshot);
+    this.nextPage = undefined;
+    try {
+      return await this.writeExport(request, await this.table(request.request.resourceId, true));
+    } finally {
+      this.nextPage = undefined;
+      if (own) await this.raw("ROLLBACK");
+    }
+  }
+  private async writeExport(request: TableExport, info: TableInfo): Promise<number> {
     const handle = await open(request.path, "wx", 0o600);
     let count = 0;
     const csv = (value: string | number | boolean | null | undefined) =>
@@ -567,7 +726,7 @@ export class ServerDatabase {
     try {
       if (request.format === "json") await handle.write("[\n");
       for (let offset = 0; ; offset += 500) {
-        const page = await this.browse({ ...request.request, offset, limit: 500 });
+        const page = await this.page({ ...request.request, offset, limit: 500 }, info);
         if (
           page.result.truncated ||
           page.result.rows.some((row) =>

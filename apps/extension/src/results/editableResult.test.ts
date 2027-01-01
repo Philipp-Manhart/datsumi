@@ -1,7 +1,12 @@
 import type { TableInfo, QueryResult } from "@datsumi/core";
 import { describe, it, expect, vi } from "vitest";
 
-import { editableResult, refreshedChanges, updateSnapshot } from "./editableResult";
+import {
+  reviewProjection,
+  editableResult,
+  refreshedChanges,
+  updateSnapshot,
+} from "./editableResult";
 const info: TableInfo = {
   name: "customers",
   resourceId: "customers",
@@ -174,4 +179,53 @@ describe("safe editing of captured SELECT results", () => {
       { type: "integer", value: "9007199254740993" },
     ]);
   });
+});
+
+it("verifies keyed projections and retains omitted columns for conflict detection", async () => {
+  const full = { ...info, columns: [...info.columns, { ...info.columns[1]!, name: "secret" }] };
+  const server = { ...full, name: "public.customers", driverId: "postgres", schema: "public" };
+  expect(editableResult("SELECT id,name FROM customers", result, [full]).info).toBe(full);
+  expect(
+    editableResult("SELECT id,name FROM public.customers WHERE id>0", result, [server]).info,
+  ).toBe(server);
+  for (const sql of [
+    "SELECT id,name FROM customers",
+    "SELECT id,upper(name) AS name FROM public.customers",
+    "SELECT id,name FROM public.customers JOIN x ON true",
+    "SELECT id,name FROM public.customers, public.customers",
+  ]) {
+    expect(editableResult(sql, { ...result, columnMetadata: [] }, [server]).info).toBeUndefined();
+  }
+  const changes = [
+    { kind: "update" as const, original: { id: 1, name: "Alex" }, values: { name: "New" } },
+  ];
+  const browse = async () => ({
+    offset: 0,
+    limit: 2,
+    hasMore: false,
+    result: {
+      kind: "table" as const,
+      columns: ["id", "name", "secret"],
+      rows: [[1, "Alex", "before"]],
+    },
+  });
+  const reviewed = await reviewProjection(full, result.columns, changes, browse);
+  expect(reviewed[0]?.original).toEqual({ id: 1, name: "Alex", secret: "before" });
+  expect(changes[0]?.original).not.toHaveProperty("secret");
+  await expect(
+    reviewProjection(
+      full,
+      result.columns,
+      [{ ...changes[0]!, original: { id: 1, name: "stale" } }],
+      browse,
+    ),
+  ).rejects.toThrow("changed");
+  await expect(
+    reviewProjection(
+      full,
+      result.columns,
+      [{ ...changes[0]!, values: { secret: "hidden" } }],
+      browse,
+    ),
+  ).rejects.toThrow("visible");
 });

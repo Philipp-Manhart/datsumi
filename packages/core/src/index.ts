@@ -67,6 +67,12 @@ export interface DatabaseResource {
   readonly description?: string;
 }
 
+export interface InspectionRequest {
+  readonly text: string;
+  readonly explain: boolean;
+  readonly maxRows: number;
+}
+
 export interface QueryRequest {
   /** Retain complete SQL results for clipboard use, within the 64 MiB session budget. */
   readonly captureAll?: boolean;
@@ -213,6 +219,8 @@ export interface RowChange {
   readonly values: Readonly<Record<string, CellValue>>;
 }
 export interface TableChanges {
+  /** Keep original values omitted from a projection out of SQL previews. */
+  readonly parameterizedPreview?: boolean;
   readonly resourceId: string;
   readonly changes: readonly RowChange[];
 }

@@ -18,6 +18,7 @@ Open **Settings**, search `@ext:philipp-manhart.datsumi`, or search `Datsumi`. S
 | `datsumi.history.limit`                     | 200         | Recent queries; favorites remain subject to age and byte limits.                                                                      |
 | `datsumi.history.retentionDays`             | 30          | Expire history, including favorites. Zero disables age expiry.                                                                        |
 | `datsumi.history.maxStorageMiB`             | 5           | Overall serialized history budget, including favorites.                                                                               |
+| `datsumi.production.confirmWrites`          | true        | User-only confirmation for detected production SQL writes. Session approval expires on disconnect or reconnect.                       |
 | `datsumi.history.recordProduction`          | false       | User-only opt-in for production-labeled connection history.                                                                           |
 | `datsumi.history.disabledConnections`       | []          | Connection IDs excluded from history; also available in connection context menus.                                                     |
 | `datsumi.connections.defaultCredentialMode` | session     | User-only initial choice: session, ask or save securely.                                                                              |
