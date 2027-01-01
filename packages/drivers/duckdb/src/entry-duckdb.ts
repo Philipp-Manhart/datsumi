@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 /* oxlint-disable typescript/no-unsafe-type-assertion -- Private IPC request payloads are validated by each operation. */
 import type {
   QueryRequest,
+  InspectionRequest,
   TablePageRequest,
   CellRequest,
   TableExport,
@@ -13,14 +14,18 @@ import { ServerDatabase } from "../../sql/src/database";
 import { DuckDbBackend } from "./backend";
 import { parseDuckDbConfiguration } from "./configuration";
 let database: ServerDatabase | undefined;
+let inspecting = false;
 let queue = Promise.resolve();
 process.on("message", (message: { id: number; method: string; payload: unknown }) => {
   queue = queue.then(async () => {
     try {
       let result: unknown;
       if (message.method === "connect") {
-        const { create, ...settings } = message.payload as Record<string, unknown>;
+        const { create, inspection, ...settings } = message.payload as Record<string, unknown>;
         const config = parseDuckDbConfiguration(settings);
+        inspecting = inspection === true;
+        if (inspecting && !config.readOnly)
+          throw new Error("Inspection requires a read-only file.");
         if (create && (create !== true || config.readOnly || config.path === ":memory:"))
           throw new Error("Invalid DuckDB creation mode.");
         if (create) {
@@ -35,14 +40,20 @@ process.on("message", (message: { id: number; method: string; payload: unknown }
         // Opening an existing file must never silently create a misspelled database.
         if (!create && config.path !== ":memory:" && !(await stat(config.path)).isFile())
           throw new Error("Choose a regular DuckDB database file.");
-        const backend = await DuckDbBackend.open(config);
+        const backend = await DuckDbBackend.open(config, inspecting);
         database = new ServerDatabase("duckdb", backend, {
           database: config.path,
           readOnly: config.readOnly,
         });
       } else {
         if (!database) throw new Error("DuckDB connection is not open.");
+        if (inspecting && message.method !== "schema" && message.method !== "inspectQuery")
+          throw new Error("Inspection sessions only accept schema and read requests.");
         switch (message.method) {
+          case "inspectQuery":
+            if (!inspecting) throw new Error("An isolated inspection session is required.");
+            result = await database.inspectQuery(message.payload as InspectionRequest);
+            break;
           case "execute":
             result = await database.execute(message.payload as QueryRequest);
             break;

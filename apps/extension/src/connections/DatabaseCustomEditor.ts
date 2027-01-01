@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 
 import * as vscode from "vscode";
@@ -17,7 +18,7 @@ class DatabaseCustomDocument implements vscode.CustomDocument {
 }
 
 export class DatabaseCustomEditorProvider implements vscode.CustomReadonlyEditorProvider<DatabaseCustomDocument> {
-  constructor(private readonly openInDatsumi: (uri: vscode.Uri) => Promise<void>) {}
+  constructor(private readonly openInDatsumi: (uri: vscode.Uri) => Promise<string | undefined>) {}
 
   openCustomDocument(uri: vscode.Uri): DatabaseCustomDocument {
     return new DatabaseCustomDocument(uri);
@@ -25,13 +26,14 @@ export class DatabaseCustomEditorProvider implements vscode.CustomReadonlyEditor
 
   resolveCustomEditor(document: DatabaseCustomDocument, webviewPanel: vscode.WebviewPanel): void {
     const name = basename(document.uri.fsPath || document.uri.path);
-    webviewPanel.webview.options = { enableScripts: true };
+    const nonce = randomBytes(24).toString("hex");
+    webviewPanel.webview.options = { enableScripts: true, localResourceRoots: [] };
     webviewPanel.webview.html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';">
-  <style>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}';">
+  <style nonce="${nonce}">
     body {
       font-family: var(--vscode-font-family);
       color: var(--vscode-foreground);
@@ -77,7 +79,7 @@ export class DatabaseCustomEditorProvider implements vscode.CustomReadonlyEditor
       <button type="button" class="secondary" id="query">New Query</button>
     </div>
   </main>
-  <script>
+  <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
     document.getElementById("open").addEventListener("click", () => vscode.postMessage({ type: "open" }));
     document.getElementById("query").addEventListener("click", () => vscode.postMessage({ type: "query" }));
@@ -85,15 +87,21 @@ export class DatabaseCustomEditorProvider implements vscode.CustomReadonlyEditor
 </body>
 </html>`;
 
-    webviewPanel.webview.onDidReceiveMessage((message: unknown) => {
+    const open = () =>
+      this.openInDatsumi(document.uri).catch((error: unknown) => {
+        void vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error));
+        return undefined;
+      });
+    let connection = open();
+    webviewPanel.webview.onDidReceiveMessage(async (message: unknown) => {
       if (!message || typeof message !== "object" || !("type" in message)) return;
       if (message.type === "open") {
-        void this.openInDatsumi(document.uri);
+        connection = open();
       } else if (message.type === "query") {
-        void vscode.commands.executeCommand("datsumi.newQuery");
+        const connectionId = await connection;
+        if (connectionId)
+          await vscode.commands.executeCommand("datsumi.newQuery", { connectionId });
       }
     });
-
-    void this.openInDatsumi(document.uri);
   }
 }

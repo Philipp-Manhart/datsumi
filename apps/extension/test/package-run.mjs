@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm, copyFile } from "node:fs/promi
 /* oxlint-disable no-await-in-loop -- Package preparation and fresh-profile launches are ordered. */
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { createVSIX } from "@vscode/vsce";
@@ -13,7 +13,7 @@ import { vscodeCommand } from "../../../scripts/vscode-command.mjs";
 
 const extension = fileURLToPath(new URL("../", import.meta.url));
 const manifest = JSON.parse(await readFile(join(extension, "package.json"), "utf8"));
-const vsix = resolve(
+const vsix = resolvePath(
   process.env.DATSUMI_TEST_VSIX || join(extension, `datsumi-${manifest.version}.vsix`),
 );
 const launcher = await vscodeCommand();
@@ -185,7 +185,7 @@ try {
       .digest("hex"),
     steps,
   };
-  const results = resolve(extension, "../../test-results");
+  const results = resolvePath(extension, "../../test-results");
   await mkdir(results, { recursive: true });
   await writeFile(
     join(

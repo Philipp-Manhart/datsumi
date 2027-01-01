@@ -73,8 +73,8 @@ exports.connect = async (port) => {
     const deadline = Date.now() + 15000;
     while (Date.now() < deadline) {
       const { targetInfos } = await call("Target.getTargets");
-      for (const target of targetInfos.filter((target) =>
-        ["page", "iframe", "webview"].includes(target.type),
+      for (const target of targetInfos.filter((candidate) =>
+        ["page", "iframe", "webview"].includes(candidate.type),
       )) {
         try {
           if (!attached.has(target.targetId))

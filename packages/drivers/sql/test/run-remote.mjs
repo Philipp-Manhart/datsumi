@@ -4,7 +4,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve as resolvePath } from "node:path";
 
 import { verifiedDownload } from "../../../../scripts/verified-download.mjs";
 const version = "0.24.32";
@@ -79,7 +79,7 @@ try {
   const tests = spawn(
     process.execPath,
     [
-      resolve("node_modules/vitest/vitest.mjs"),
+      resolvePath("node_modules/vitest/vitest.mjs"),
       "run",
       "--config",
       "packages/drivers/sql/test/remote.config.ts",

@@ -1098,10 +1098,10 @@ exports.run = async function () {
           !JSON.stringify(connection).includes(process.env.DATSUMI_TEST_REMOTE_TOKEN),
           "No token in persisted profile",
         );
-        const editor = await vscode.commands.executeCommand("datsumi.newQuery", {
+        const remoteEditor = await vscode.commands.executeCommand("datsumi.newQuery", {
           connectionId: connection.id,
         });
-        await replaceQuery(editor, "SELECT 9007199254740993 AS exact_integer;");
+        await replaceQuery(remoteEditor, "SELECT 9007199254740993 AS exact_integer;");
         await vscode.commands.executeCommand("datsumi.runQuery");
         await vscode.commands.executeCommand("datsumi.disconnect", {
           connectionId: connection.id,
@@ -1118,7 +1118,7 @@ exports.run = async function () {
         await vscode.commands.executeCommand("datsumi.runQuery");
         assert.equal(prompts, driver === "libsql" ? 1 : 2, "Forget requests a token again");
         const entry = (await historyProvider.getChildren()).find(
-          (entry) => entry.connectionId === connection.id,
+          (candidate) => candidate.connectionId === connection.id,
         );
         assert.ok(entry, "Remote SQL queries appear in connection-aware history");
         await vscode.commands.executeCommand("datsumi.removeConnection", {

@@ -13,6 +13,8 @@ import {
   type WebviewResponse,
 } from "@datsumi/protocol";
 
+import { ClipboardBuffer } from "./ClipboardBuffer";
+
 type Sort = NonNullable<WebviewResponse["sort"]>;
 type Table = Extract<NonNullable<WebviewResponse["result"]>, { kind: "table" }>;
 interface Entry {
@@ -202,7 +204,10 @@ export class QueryResultsStore {
   async searchAsync(id: string, text: string): Promise<void> {
     const entry = this.find(id);
     if (!entry || entry.result?.kind !== "table") return;
-    if (!text) return this.search(id, text);
+    if (!text) {
+      this.search(id, text);
+      return;
+    }
     const task = Symbol();
     entry.pendingSearch = task;
     const search = text.toLocaleLowerCase();
@@ -305,17 +310,8 @@ export class QueryResultsStore {
           change.values,
         );
     }
-    const parts: string[] = [];
-    let bytes = 0;
-    function append(text: string) {
-      bytes += Buffer.byteLength(text);
-      if (bytes > 64 * 1024 * 1024)
-        throw new Error(
-          "The selection exceeds the 64 MiB clipboard budget. Nothing was copied. Narrow the query or export the data.",
-        );
-      parts.push(text);
-    }
-    const tableName = entry.info?.name || "results";
+    const buffer = new ClipboardBuffer();
+    const append = (text: string) => buffer.append(text);
     const driver = format === "sql" ? driverFor?.(entry.connectionId) : undefined;
     if (format === "json") append('{"columns":' + JSON.stringify(names) + ',"rows":[');
     else if (format === "jsonRows") append("[");
@@ -335,12 +331,12 @@ export class QueryResultsStore {
       else if (format === "markdown")
         append("\n" + clipboardMarkdown(names, [selected]).split("\n")[2]!);
       else if (format === "sql")
-        append((i ? "\n" : "") + clipboardSqlInserts(tableName, names, [selected], driver));
+        append((i ? "\n" : "") + clipboardSqlInserts(entry.info, names, [selected], driver));
       else append((i || headers ? "\r\n" : "") + clipboardTsv(names, [selected], false));
     }
     if (format === "json") append("]}");
     else if (format === "jsonRows") append(table.rows.length ? "\n]" : "]");
-    return parts.join("");
+    return buffer.toString();
   }
   hasEdits(connectionId?: string): boolean {
     return this.entries.some(

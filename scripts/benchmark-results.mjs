@@ -15,7 +15,7 @@ for (const [name, count, width, value] of [
     kind: "table",
     columns: Array.from({ length: width }, (_, i) => `column_${i}`),
     rows: Array.from({ length: count }, (_, row) =>
-      Array.from({ length: width }, (_, col) => (col ? `${value}${row}` : row)),
+      Array.from({ length: width }, (_column, col) => (col ? `${value}${row}` : row)),
     ),
   };
   const before = process.memoryUsage().rss;

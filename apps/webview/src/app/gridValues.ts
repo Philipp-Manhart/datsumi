@@ -1,4 +1,4 @@
-import { formatJson } from "@datsumi/core";
+import { formatJson } from "@datsumi/core/json";
 import type { CellValue, WebviewResponse } from "@datsumi/protocol";
 type Table = Extract<NonNullable<WebviewResponse["result"]>, { kind: "table" }>;
 export function cellText(value: CellValue): string {

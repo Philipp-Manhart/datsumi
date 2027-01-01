@@ -334,4 +334,39 @@ describe("real DuckDB worker", () => {
     ])
       expect(() => parseDuckDbConfiguration(value)).toThrow(/DuckDB|absolute/);
   });
+
+  it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+    const filePath = join(directory, "inspect.duckdb");
+    const setup = await driver.connect(profile, { path: filePath, readOnly: false, create: true });
+    try {
+      await run(
+        setup,
+        "CREATE TABLE items(id INTEGER, name VARCHAR); INSERT INTO items VALUES (1, 'alpha')",
+      );
+    } finally {
+      await driver.disconnect(setup);
+    }
+    const read = await driver.connect(profile, {
+      path: filePath,
+      readOnly: true,
+      inspection: true,
+    });
+    try {
+      expect((await driver.schema(read)).some((t) => t.name === "main.items")).toBe(true);
+      const query = { text: "SELECT id, name FROM items LIMIT 5", maxRows: 5, explain: false };
+      expect(await driver.inspectQuery(read, query)).toMatchObject({
+        kind: "table",
+        rows: [[1, "alpha"]],
+      });
+      expect((await driver.inspectQuery(read, { ...query, explain: true })).kind).toBe("table");
+      await expect(
+        driver.inspectQuery(read, { ...query, text: "DELETE FROM items" }),
+      ).rejects.toThrow(/read-only/);
+      await expect(driver.execute(read, { language: "sql", text: "SELECT 1" })).rejects.toThrow(
+        /Inspection/,
+      );
+    } finally {
+      await driver.disconnect(read);
+    }
+  });
 });

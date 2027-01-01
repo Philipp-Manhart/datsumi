@@ -60,11 +60,23 @@ with zipfile.ZipFile(path) as archive:
     components = set()
     for inventory in inventories:
         notices = archive.read(inventory.replace('.components.json', '.NOTICES.txt')).decode()
-        for item in json.loads(archive.read(inventory)):
+        items = json.loads(archive.read(inventory))
+        for item in items:
             assert item['license'] not in ('UNLICENSED', 'UNKNOWN', ''), item
             assert item['name'] + '@' + item['version'] in notices, item
             components.add(item['name'])
+        if inventory.startswith('extension/dist/') and not inventory.endswith(('CORE.components.json', 'WEBVIEW.components.json', 'NATIVE.components.json')):
+            assert not any(item['name'] == 'jsonc-parser' for item in items), f'jsonc-parser leaked into driver {inventory}'
     assert {'react', 'react-dom', 'scheduler', 'tailwindcss', '@vscode/codicons'} <= components
+    unused = {
+        '@azure/core-auth', '@azure/identity', '@azure/msal-node',
+        'redis', '@redis/bloom', '@redis/json', '@redis/search', '@redis/time-series',
+        'readable-stream', 'abort-controller', 'event-target-shim', 'inherits', 'process',
+        'safe-buffer', 'string_decoder', 'js-md4',
+        'pgpass', 'split2', 'pg-cloudflare', 'pg-pool', 'pg-connection-string',
+        'ws', '@libsql/isomorphic-ws', 'aws-ssl-profiles', 'csv-parse',
+    } & components
+    assert not unused, f'Unused dependencies shipped: {sorted(unused)}'
     assert 'mariadb' not in components, 'LGPL MariaDB transport must not be bundled'
 sha = hashlib.sha256(path.read_bytes()).hexdigest()
 path.with_suffix(path.suffix + '.sha256').write_text(sha + '  ' + path.name + '\n')

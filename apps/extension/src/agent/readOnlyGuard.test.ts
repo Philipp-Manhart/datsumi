@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { assertAgentAccess, assertSafeReadOnlySql, formatAgentQueryResult } from "./readOnlyGuard";
+import {
+  assertAgentAccess,
+  assertSafeNoSqlQuery,
+  assertSafeReadOnlySql,
+  formatAgentQueryResult,
+} from "./readOnlyGuard";
 
 describe("AI agent read-only SQL guardrails", () => {
   it("allows single read-only queries and safe catalog pragmas", () => {
@@ -90,4 +95,41 @@ it("omits an oversized first row and handles duplicate column names", () => {
   expect(
     formatAgentQueryResult({ kind: "table", columns: ["id", "id"], rows: [[1, 2]] }),
   ).toMatchObject({ rows: [{ id: 1, id_2: 2 }] });
+});
+
+describe("AI agent NoSQL query guardrails", () => {
+  it("allows read-only MongoDB and Redis JSON inspection queries", () => {
+    expect(
+      assertSafeNoSqlQuery(
+        "mongodb",
+        '{"collection":"orders","filter":{"status":"open"},"projection":{"_id":1}}',
+      ),
+    ).toContain('"orders"');
+    expect(
+      assertSafeNoSqlQuery(
+        "mongodb",
+        '{"collection":"orders","pipeline":[{"$match":{"status":"open"}},{"$count":"n"}]}',
+      ),
+    ).toContain('"$count"');
+    expect(assertSafeNoSqlQuery("redis", '{"key":"session:42"}')).toBe('{"key":"session:42"}');
+  });
+
+  it("blocks executable MongoDB operators, write stages, and malformed Redis queries", () => {
+    for (const bad of [
+      "not json",
+      "[]",
+      '{"filter":{}}',
+      '{"collection":"orders","deleteMany":{}}',
+      '{"collection":"orders","filter":{"$where":"this.a == 1"}}',
+      '{"collection":"orders","pipeline":[{"$out":"leak"}]}',
+      '{"collection":"orders","pipeline":[{"$merge":{"into":"leak"}}]}',
+    ]) {
+      expect(() => assertSafeNoSqlQuery("mongodb", bad)).toThrow(
+        /JSON|MongoDB|blocked|Unsupported/i,
+      );
+    }
+    for (const bad of ["not json", "{}", '{"key":""}', '{"key":"a","value":"b"}', '{"key":1}']) {
+      expect(() => assertSafeNoSqlQuery("redis", bad)).toThrow(/JSON|Redis/i);
+    }
+  });
 });

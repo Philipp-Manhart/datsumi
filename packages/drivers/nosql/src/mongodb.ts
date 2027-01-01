@@ -11,7 +11,7 @@ function object(text: string): Document {
   const value: unknown = BSON.EJSON.parse(text, { relaxed: false });
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Expected a JSON object.");
-  return value as Document;
+  return value;
 }
 function safeFilter(value: unknown): void {
   if (Array.isArray(value)) value.forEach(safeFilter);
@@ -155,6 +155,80 @@ export async function connectMongo(
           "Document changed or was removed. Nothing was overwritten; refresh and compare.",
         );
       return "Document updated.";
+    },
+    async inspectQuery(request) {
+      const spec = object(request.text);
+      safeFilter(spec);
+      if (
+        typeof spec.collection !== "string" ||
+        Object.keys(spec).some(
+          (k) => !["collection", "filter", "projection", "sort", "pipeline"].includes(k),
+        )
+      )
+        throw new Error("Expected a collection and read-only filter or pipeline.");
+      const collection = validateResource(spec.collection);
+      if (
+        spec.pipeline !== undefined &&
+        (!Array.isArray(spec.pipeline) ||
+          spec.pipeline.some(
+            (stage: unknown) =>
+              !stage ||
+              typeof stage !== "object" ||
+              Object.keys(stage).length !== 1 ||
+              ![
+                "$match",
+                "$project",
+                "$sort",
+                "$limit",
+                "$skip",
+                "$group",
+                "$unwind",
+                "$count",
+                "$addFields",
+              ].includes(Object.keys(stage)[0]!),
+          ))
+      )
+        throw new Error("Unsupported inspection pipeline stage.");
+      const cursor = Array.isArray(spec.pipeline)
+        ? collection.aggregate([...spec.pipeline, { $limit: request.maxRows + 1 }], {
+            maxTimeMS: 9000,
+            allowDiskUse: false,
+          })
+        : collection
+            .find(spec.filter ?? {}, { projection: spec.projection, maxTimeMS: 9000 })
+            .sort(spec.sort ?? { _id: 1 })
+            .limit(request.maxRows + 1);
+      try {
+        if (request.explain) {
+          const plan = await cursor.explain("queryPlanner");
+          return {
+            kind: "value",
+            value: JSON.parse(
+              stringify(
+                plan.queryPlanner?.winningPlan ??
+                  plan.stages?.[0]?.$cursor?.queryPlanner?.winningPlan ?? {
+                    note: "No winning plan reported.",
+                  },
+              ),
+            ),
+          };
+        }
+        const rows: string[][] = [];
+        let bytes = 0,
+          truncated = false;
+        for await (const document of cursor) {
+          const text = stringify(document);
+          bytes += Buffer.byteLength(text);
+          if (rows.length >= request.maxRows || bytes > 64000) {
+            truncated = true;
+            break;
+          }
+          rows.push([text]);
+        }
+        return { kind: "table", columns: ["document"], rows, truncated };
+      } finally {
+        await cursor.close();
+      }
     },
     async execute(request) {
       const spec = object(request.text);

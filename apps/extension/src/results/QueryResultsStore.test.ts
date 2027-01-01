@@ -308,3 +308,31 @@ it("recognizes plain PostgreSQL plans without reinterpreting arbitrary SELECTs",
     expect(store.state().mode).toBe(sql.startsWith("EXPLAIN") ? "plan" : undefined);
   }
 });
+
+it("keeps the qualified target when copying all rows of an editable SQL capture", async () => {
+  const store = new QueryResultsStore();
+  const id = store.begin("db", "db", "SELECT * FROM sales.orders");
+  store.complete(id, table(1));
+  const info = {
+    name: "sales.orders",
+    schema: "sales",
+    resourceId: '["sales","orders"]',
+    kind: "table" as const,
+    editable: true,
+    ddl: "",
+    columns: [],
+    foreignKeys: [],
+    indexes: [],
+  };
+  store.editingContext(id, [info], info, "");
+  await expect(
+    store.copyAsync(
+      id,
+      [0],
+      false,
+      "sql",
+      () => false,
+      () => "mysql",
+    ),
+  ).resolves.toBe("INSERT INTO `sales`.`orders` (`id`) VALUES (1);");
+});

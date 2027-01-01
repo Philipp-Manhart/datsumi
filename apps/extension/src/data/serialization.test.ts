@@ -13,6 +13,15 @@ describe("CSV and captured-result interchange", () => {
     ]);
     expect(() => parseCsv("a,b\n1")).toThrow(/record/i);
     expect(() => parseCsv('a\n"unclosed')).toThrow(/quote/i);
+    expect(() => parseCsv('a\n"hi"x')).toThrow(/quote/i);
+    expect(() => parseCsv('a\nhi"x')).toThrow(/quote/i);
+    expect(() => parseCsv(`a\n${"x".repeat(1024 * 1024 + 1)}`)).toThrow(/record/i);
+    expect(parseCsv('a,b\n\n1,\n2,""\r\n')).toEqual([
+      ["a", "b"],
+      ["1", ""],
+      ["2", ""],
+    ]);
+    expect(parseCsv("\uFEFF\r\n\n")).toEqual([]);
   });
   it("preserves duplicate column names and exact values in JSON snapshots and escapes CSV", () => {
     const table = {

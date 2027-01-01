@@ -1,4 +1,4 @@
-import { jsonEntries, type JsonEntry } from "@datsumi/core";
+import { jsonEntries, type JsonEntry } from "@datsumi/core/json";
 
 export function documentFields(text: string): JsonEntry[] {
   try {

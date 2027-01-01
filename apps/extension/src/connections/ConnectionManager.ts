@@ -81,7 +81,7 @@ function isProfile(value: unknown): value is ConnectionProfile {
   }
   if (!isServerDriver(profile.driverId) || !/^[\da-f-]{36}$/i.test(profile.id)) return false;
   try {
-    parseSqlConfiguration(profile.driverId as ServerDriver, profile.configuration);
+    parseSqlConfiguration(profile.driverId, profile.configuration);
     return true;
   } catch {
     return false;
@@ -215,7 +215,7 @@ export class ConnectionManager {
     if (!this.credentials) throw new Error("Credential service unavailable.");
     const parsed = isNoSqlDriver(driverId)
       ? parseNoSqlConfiguration(driverId, configuration)
-      : parseSqlConfiguration(driverId as ServerDriver, configuration);
+      : parseSqlConfiguration(driverId, configuration);
     if (!name.trim() || name.length > 200 || name.split("").some((char) => char.charCodeAt(0) < 32))
       throw new Error("Enter a valid connection name.");
     const profile: ConnectionProfile = {
@@ -686,7 +686,7 @@ export class ConnectionManager {
     this.ensureTrusted();
     const parsed = isNoSqlDriver(driverId)
       ? parseNoSqlConfiguration(driverId, configuration)
-      : parseSqlConfiguration(driverId as ServerDriver, configuration);
+      : parseSqlConfiguration(driverId, configuration);
     const profile: ConnectionProfile = {
       id: randomUUID(),
       name: "Test connection",

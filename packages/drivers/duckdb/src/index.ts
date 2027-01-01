@@ -14,11 +14,15 @@ export class DuckDbDriver extends ServerDriverAdapter {
     signal?: DriverCancellation,
   ): Promise<ServerSession> {
     const raw = configuration as Record<string, unknown>;
-    const { create, ...config } = raw;
+    const { create, inspection, ...config } = raw;
     if (create !== undefined && create !== true) throw new Error("Invalid DuckDB creation mode.");
     return super.connect(
       profile,
-      { ...parseDuckDbConfiguration(config), ...(create ? { create: true } : {}) },
+      {
+        ...parseDuckDbConfiguration(config),
+        ...(inspection === true ? { inspection: true } : {}),
+        ...(create ? { create: true } : {}),
+      },
       signal,
     );
   }

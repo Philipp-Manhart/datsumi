@@ -1,10 +1,10 @@
 # Publish Datsumi
 
-Datsumi is an MIT-licensed project. This workflow prepares a public release without previous-version upgrade prerequisites, GitHub Actions, or access to private cloud accounts.
+Datsumi is an MIT-licensed project. Build and verify the VSIX locally. The publish-only GitHub Actions workflow distributes the verified artifact from a published GitHub Release.
 
 ## Automatic releases on the maintainer’s Linux machine
 
-Only enable local automation on a trusted machine. It runs repository code with your account permissions. No hosted GitHub Actions run; validation and publishing stay local.
+Only enable local automation on a trusted machine. It runs repository code with your account permissions. Validation runs locally. Publishing a stable GitHub Release triggers the registry workflow.
 
 ### Option A: Automatic release after merging PRs to `main` (recommended)
 

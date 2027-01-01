@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 const require = createRequire(new URL("../packages/drivers/nosql/package.json", import.meta.url));
 const { MongoClient, ObjectId, Decimal128, Long, Binary } = require("mongodb");
-const { createClient } = require("redis");
+const { createClient } = require("@redis/client");
 const password = "Datsumi_Sample_Only_2026!";
 const args = new Set(process.argv.slice(2));
 for (const arg of args)

@@ -1,4 +1,4 @@
-import { formatJson } from "@datsumi/core";
+import { formatJson } from "@datsumi/core/json";
 import * as vscode from "vscode";
 
 /** Drafts remain editor documents. Staging never executes a database write. */

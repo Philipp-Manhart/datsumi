@@ -1,5 +1,5 @@
 import type { DataRecord } from "@datsumi/core";
-import { createClient, RESP_TYPES } from "redis";
+import { createClient, RESP_TYPES } from "@redis/client";
 
 import type { NoSqlConfiguration } from "./configuration";
 import type { NoSqlDatabase } from "./worker";
@@ -116,7 +116,19 @@ export async function connectRedis(
     return { id: key, text, type, ttl, editable: editable && !config.readOnly };
   };
   return {
-    async resources() {
+    async resources(inspecting) {
+      if (inspecting) {
+        const batch = await client.scan("0", { COUNT: 100 });
+        return Promise.all(
+          [...new Set(batch.keys)].slice(0, 100).map(async (key) => ({
+            id: key,
+            label: key,
+            kind: "collection" as const,
+            hasChildren: false,
+            description: await client.type(key),
+          })),
+        );
+      }
       return [
         {
           id: "keys",
@@ -178,6 +190,33 @@ export async function connectRedis(
           "Key changed, expired, or was removed. Nothing was overwritten; refresh and compare.",
         );
       return "Key updated; expiry preserved.";
+    },
+    async inspectQuery(request) {
+      const spec: unknown = JSON.parse(request.text);
+      if (
+        !spec ||
+        typeof spec !== "object" ||
+        !("key" in spec) ||
+        typeof spec.key !== "string" ||
+        Object.keys(spec).length !== 1
+      )
+        throw new Error('Use {"key":"name"} to inspect a key.');
+      if (request.explain)
+        return {
+          kind: "value",
+          value: {
+            strategy: "Direct key lookup",
+            type: await client.type(spec.key),
+            ttlMs: await client.pTTL(spec.key),
+          },
+        };
+      const record = await read(spec.key);
+      if (!record) return { kind: "value", value: { note: "Key does not exist." } };
+      return {
+        kind: "table",
+        columns: ["key", "type", "ttlMs", "value"],
+        rows: [[record.id, record.type ?? null, record.ttl ?? null, record.text]],
+      };
     },
     async execute(request) {
       const spec: unknown = JSON.parse(request.text);

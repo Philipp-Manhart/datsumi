@@ -36,8 +36,10 @@ export async function startSshFixture(options = {}) {
         !context.key.data.equals(parsedIdentity.getPublicSSH()) ||
         (context.signature &&
           parsedIdentity.verify(context.blob, context.signature, context.hashAlgo) !== true)
-      )
-        return context.reject();
+      ) {
+        context.reject();
+        return;
+      }
       context.accept();
     });
     client.on("ready", () => {
@@ -46,10 +48,15 @@ export async function startSshFixture(options = {}) {
         if (
           options.denyForward ||
           !["127.0.0.1", "localhost", "db.internal", "::1"].includes(info.destIP)
-        )
-          return reject();
+        ) {
+          reject();
+          return;
+        }
         const port = options.targets ? options.targets[info.destPort] : info.destPort;
-        if (!port) return reject();
+        if (!port) {
+          reject();
+          return;
+        }
         forwards.push({ host: info.destIP, port: info.destPort });
         const channel = accept(),
           socket = connect({ host: "127.0.0.1", port });

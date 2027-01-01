@@ -36,6 +36,24 @@ for (const id of ["libsql", "turso"] as const) {
     afterAll(async () => {
       if (session) await driver.disconnect(session);
     });
+    it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+      const read = await driver.connect(profile, { ...config, readOnly: true, inspection: true });
+      try {
+        expect((await driver.schema(read)).length).toBeGreaterThan(0);
+        const query = { text: "SELECT 1 AS n", maxRows: 5, explain: false };
+        expect((await driver.inspectQuery(read, query)).kind).toBe("table");
+        const plan = await driver.inspectQuery(read, { ...query, explain: true });
+        expect(["table", ...(["oracle"].includes(id) ? ["value"] : [])]).toContain(plan.kind);
+        await expect(
+          driver.inspectQuery(read, { ...query, text: "DELETE FROM example" }),
+        ).rejects.toThrow(/read-only/);
+        await expect(driver.execute(read, { language: "sql", text: "SELECT 1" })).rejects.toThrow(
+          /Inspection/,
+        );
+      } finally {
+        await driver.disconnect(read);
+      }
+    });
     it("preserves duplicate labels, exact integers, empty sets and binary values", async () => {
       const result = await query("SELECT 9007199254740993 AS x, X'00ff' AS x, NULL AS n");
       expect(result.kind).toBe("table");
@@ -102,8 +120,8 @@ for (const id of ["libsql", "turso"] as const) {
       const stale = {
         ...request,
         changes: [
-          changes[0]!,
-          { ...changes[1]!, original: { ...changes[1]!.original, name: "stale" } },
+          changes[0],
+          { ...changes[1], original: { ...changes[1].original, name: "stale" } },
         ],
       };
       await expect(driver.changeRows(session, stale, true)).rejects.toThrow("Edit conflict");

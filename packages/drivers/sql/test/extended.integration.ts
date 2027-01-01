@@ -60,6 +60,28 @@ for (const id of ["clickhouse", "oracle"] as const) {
     afterAll(async () => {
       if (session) await driver.disconnect(session);
     });
+    it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+      const read = await driver.connect(profile, { ...config, readOnly: true, inspection: true });
+      try {
+        expect((await driver.schema(read)).length).toBeGreaterThan(0);
+        const query = {
+          text: id === "oracle" ? "SELECT 1 AS n FROM dual" : "SELECT 1 AS n",
+          maxRows: 5,
+          explain: false,
+        };
+        expect((await driver.inspectQuery(read, query)).kind).toBe("table");
+        const plan = await driver.inspectQuery(read, { ...query, explain: true });
+        expect(["table", ...(["oracle"].includes(id) ? ["value"] : [])]).toContain(plan.kind);
+        await expect(
+          driver.inspectQuery(read, { ...query, text: "DELETE FROM example" }),
+        ).rejects.toThrow(/read-only/);
+        await expect(driver.execute(read, { language: "sql", text: "SELECT 1" })).rejects.toThrow(
+          /Inspection/,
+        );
+      } finally {
+        await driver.disconnect(read);
+      }
+    });
     it("preserves duplicate columns, nulls, exact numbers and empty result metadata", async () => {
       const result = await query(
         id === "oracle"
@@ -180,8 +202,8 @@ for (const id of ["clickhouse", "oracle"] as const) {
             {
               ...request,
               changes: [
-                changes[0]!,
-                { ...changes[1]!, original: { ...changes[1]!.original, name: "stale" } },
+                changes[0],
+                { ...changes[1], original: { ...changes[1].original, name: "stale" } },
               ],
             },
             true,
@@ -200,7 +222,7 @@ for (const id of ["clickhouse", "oracle"] as const) {
         });
         expect(edited.result.rows.map((row) => row[1])).toEqual(["edited", "edited"]);
         await query(`UPDATE ${table} SET "name"='first' WHERE "id"=1`);
-        const original = { ...changes[0]!.original, name: "first" };
+        const original = { ...changes[0].original, name: "first" };
         await driver.changeRows(
           session,
           {
@@ -359,7 +381,7 @@ for (const id of ["clickhouse", "oracle"] as const) {
           }),
         ).toBe(expected[1]);
         const original = Object.fromEntries(
-          page.result.columns.map((name, i) => [name, page.result.rows[0]![i]!]),
+          page.result.columns.map((name, i) => [name, page.result.rows[0][i]!]),
         );
         await driver.changeRows(
           session,
@@ -385,7 +407,7 @@ for (const id of ["clickhouse", "oracle"] as const) {
               {
                 kind: "update",
                 original: { ...original, moment: "2026-02-01T12:34:56.987654321" },
-                values: { moment: expected[1]! },
+                values: { moment: expected[1] },
               },
             ],
           },

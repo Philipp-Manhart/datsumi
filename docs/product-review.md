@@ -14,14 +14,16 @@ SQL JOIN assistance, hover/definition navigation and error diagnostics; richer q
 
 Native tests validate formatter/provider behavior and real connection workflows. Focus-dependent automatic suggestion-widget tests are explicitly skipped on headless desktops; provider tests do not establish popup behavior on every compositor.
 
-## Highest-value remaining work
+## Status update for 0.3.0
 
-1. **Optional recovery for pending edits.** Undo/redo and row revert exist; reload recovery does not. A recovery feature needs an explicit retention choice because staged values can be sensitive. Recovery must never automatically execute writes.
-2. **Editing projected SQL results safely.** Direct keyed projections now support reviewed updates with full-row conflict checks. Keep joins, aggregates and ambiguous origins read-only.
-3. **SQLite creation and backup.** Opening existing files works. Add a deliberate new-database action and SQLite's backup API rather than copying a live file without its WAL.
-4. **Deeper SQL semantics and plans.** Basic hover, schema definitions, FK JOIN suggestions and error locations now exist. SQL Server estimated plans and Oracle cached plans use isolated inspection. Better CTE/subquery semantics and real server DDL retrieval remain opportunities.
-5. **Large datasets and external changes.** Sequential single-integer-key paging is available on selected engines. Composite-key seeking and better feedback about outside writes would help. Preserve the difference between a captured query result and live database-wide operations.
-6. **Broader NoSQL workflows only on demand.** MongoDB insert/delete and transactions, Redis collections editing/Cluster, and provider-specific authentication need dedicated tests and UI. Initial support deliberately covers browsing and reviewed updates.
+SQL table draft recovery is available through the user setting `datsumi.drafts.recoveryEnabled`. It defaults to off, stores drafts locally without encryption and requires review before applying changes. SQLite database creation and online backup are also available. See the [settings](settings.md) and [support matrix](support-matrix.md).
+
+## Remaining opportunities
+
+1. **Editing projected SQL results safely.** Direct keyed projections now support reviewed updates with full-row conflict checks. Keep joins, aggregates and ambiguous origins read-only.
+2. **Deeper SQL semantics and plans.** Basic hover, schema definitions, FK JOIN suggestions and error locations now exist. SQL Server estimated plans and Oracle cached plans use isolated inspection. Better CTE/subquery semantics and real server DDL retrieval remain opportunities.
+3. **Large datasets and external changes.** Sequential single-integer-key paging is available on selected engines. Composite-key seeking and better feedback about outside writes would help. Preserve the difference between a captured query result and live database-wide operations.
+4. **Broader NoSQL workflows only on demand.** MongoDB insert/delete and transactions, Redis collections editing/Cluster, and provider-specific authentication need dedicated tests and UI. Initial support deliberately covers browsing and reviewed updates.
 
 ## Deliberate limits to keep
 
@@ -29,9 +31,7 @@ Native tests validate formatter/provider behavior and real connection workflows.
 - Keep diagrams for exploration. A drag-and-drop schema designer is a separate, much larger feature.
 - Keep imports staged and bounded. Reliable CSV mapping and rollback matter more than many file formats.
 - Keep edits restricted by primary keys and optimistic conflict checks. Avoid silently treating arbitrary query results as writable tables.
-- Keep the seven supported engines dependable before adding more; choose future engines from actual project needs.
+- Keep the supported engines dependable before adding more; choose future engines from actual project needs.
 - Defer dashboards, workflow automation, team/cloud synchronization, role administration, and a separate AI chat interface.
 
-## Suggested next release
-
-Focus next on optional pending-edit recovery, projected-result editing and SQLite creation/backup. These improve everyday work without turning the extension into a general administration suite.
+See the [roadmap](roadmap.md) for current priorities.

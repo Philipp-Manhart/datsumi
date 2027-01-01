@@ -59,7 +59,7 @@ it("keeps exact TSV unchanged while offering a separate spreadsheet-safe text tr
 
 it("preserves rectangular structure for wide multi-page transfers", () => {
   const columns = Array.from({ length: 80 }, (_, i) => `column_${i}`);
-  const rows = Array.from({ length: 1201 }, (_, r) => columns.map((_, c) => `${r}:${c}`));
+  const rows = Array.from({ length: 1201 }, (_, r) => columns.map((_column, c) => `${r}:${c}`));
   const text = clipboardTsv(columns, rows, true),
     lines = text.split("\r\n");
   expect(lines).toHaveLength(1202);
@@ -129,4 +129,15 @@ it("uses the source SQL dialect for identifiers, strings and binary data", () =>
     "CONVERT(X'615c62' USING utf8mb4)",
   );
   expect(() => clipboardSqlInserts("a", ["id", "id"], [[1, 2]])).toThrow(/duplicate/);
+});
+
+it("quotes schema and table independently without splitting dots inside identifiers", () => {
+  const table = { schema: "sales", name: "sales.orders" };
+  expect(clipboardSqlInserts(table, ["id"], [[1]], "postgres")).toBe(
+    'INSERT INTO "sales"."orders" ("id") VALUES (1);',
+  );
+  expect(
+    clipboardSqlInserts({ schema: "a.b", name: "a.b.c].d" }, ["id"], [[1]], "mssql"),
+  ).toContain("[a.b].[c]].d]");
+  expect(clipboardSqlInserts({ name: "sales.orders" }, ["id"], [[1]])).toContain('"sales.orders"');
 });

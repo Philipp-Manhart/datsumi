@@ -18,10 +18,11 @@ export class DuckDbBackend implements Backend {
     private readonly instance: DuckDBInstance,
     private readonly connection: DuckDBConnection,
   ) {}
-  static async open(config: DuckDbConfiguration): Promise<DuckDbBackend> {
+  static async open(config: DuckDbConfiguration, inspection = false): Promise<DuckDbBackend> {
     const instance = await DuckDBInstance.create(config.path, {
       access_mode: config.readOnly ? "READ_ONLY" : "READ_WRITE",
       // Keep analytical work from claiming the entire extension host's machine.
+      ...(inspection ? { enable_external_access: "false", lock_configuration: "true" } : {}),
       memory_limit: "512MB",
       threads: "4",
       autoinstall_known_extensions: "false",

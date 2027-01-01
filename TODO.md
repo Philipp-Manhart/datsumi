@@ -1,6 +1,6 @@
 # Follow-up validation
 
-Datsumi is an unpublished project. Previous-version upgrade certification is not a release requirement. This list records useful follow-up work without presenting unperformed tests as passes.
+These checks extend the local release suite. See [the support matrix](docs/support-matrix.md) for current coverage.
 
 ## Live cloud accounts
 

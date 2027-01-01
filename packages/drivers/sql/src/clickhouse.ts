@@ -12,7 +12,7 @@ import { Capture, type Backend } from "./backend";
 import type { ServerConfiguration } from "./configuration";
 
 export async function connect(
-  config: ServerConfiguration & { password: string },
+  config: ServerConfiguration & { password: string; inspection?: boolean },
 ): Promise<Backend> {
   const host = config.host.includes(":") ? `[${config.host}]` : config.host;
   let agent: HttpAgent | undefined;
@@ -44,6 +44,7 @@ export async function connect(
     request_timeout: 120000,
     ...(config.ca ? { tls: { ca_cert: Buffer.from(config.ca) } } : {}),
     clickhouse_settings: {
+      ...(config.inspection ? { readonly: "1" as const } : {}),
       output_format_json_quote_64bit_integers: 1,
       output_format_json_quote_decimals: 1,
     },

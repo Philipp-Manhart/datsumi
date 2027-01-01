@@ -231,9 +231,10 @@ export function DataGrid({
     const tableElement = grid.current;
     const font = tableElement ? getComputedStyle(tableElement) : undefined;
     const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-    if (context) context.font = `${font?.fontSize ?? "12px"} ${font?.fontFamily ?? "monospace"}`;
-    const measure = (text: string) => context?.measureText(text).width ?? text.length * 8;
+    const drawingContext = canvas.getContext("2d");
+    if (drawingContext)
+      drawingContext.font = `${font?.fontSize ?? "12px"} ${font?.fontFamily ?? "monospace"}`;
+    const measure = (text: string) => drawingContext?.measureText(text).width ?? text.length * 8;
     const next = Object.fromEntries(
       cols
         .filter((col) => column === undefined || col.index === column)
@@ -360,12 +361,7 @@ export function DataGrid({
             : format === "markdown"
               ? clipboardMarkdown(names, rows)
               : format === "sql"
-                ? clipboardSqlInserts(
-                    state.tableInfo?.name ?? "results",
-                    names,
-                    rows,
-                    state.driverName,
-                  )
+                ? clipboardSqlInserts(state.tableInfo, names, rows, state.driverName)
                 : clipboardTsv(names, rows, headers);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : String(error));
@@ -926,7 +922,7 @@ export function DataGrid({
             aria-colcount={cols.length + 1}
             aria-activedescendant={
               table.rows[selection.endRow] && cols[endColumn]
-                ? `${cellId}-${selection.endRow}-${cols[endColumn]!.index}`
+                ? `${cellId}-${selection.endRow}-${cols[endColumn].index}`
                 : undefined
             }
             tabIndex={0}

@@ -565,7 +565,7 @@ export function activate(context: ExtensionContext): void {
           ["Open existing database", "Create database", "In-memory database"],
           { title: "DuckDB" },
         );
-    if (!choice) return;
+    if (!choice) return undefined;
     const create = choice === "Create database";
     const file =
       uri ??
@@ -583,7 +583,7 @@ export function activate(context: ExtensionContext): void {
                 filters: { "DuckDB databases": ["duckdb", "ddb", "db"], "All files": ["*"] },
               })
             )?.[0]);
-    if (choice !== "In-memory database" && !file) return;
+    if (choice !== "In-memory database" && !file) return undefined;
     if (
       file &&
       file.scheme !== "file" &&
@@ -600,7 +600,7 @@ export function activate(context: ExtensionContext): void {
             ],
             { title: "DuckDB Connection Access" },
           );
-    if (!access) return;
+    if (!access) return undefined;
     const profile = await connections.addDuckdb(
       file?.fsPath ?? ":memory:",
       access.readOnly,
@@ -611,7 +611,7 @@ export function activate(context: ExtensionContext): void {
     await vscode.commands.executeCommand("datsumi.connections.focus");
     return profile;
   });
-  async function openLocalDataFile(uri?: vscode.Uri): Promise<void> {
+  async function openLocalDataFile(uri?: vscode.Uri): Promise<string | undefined> {
     ensureTrusted();
     const target =
       uri ??
@@ -636,7 +636,7 @@ export function activate(context: ExtensionContext): void {
               },
             })
           )?.[0]);
-    if (!target) return;
+    if (!target) return undefined;
     if (target.scheme !== "file" && !(vscode.env.remoteName && target.scheme === "vscode-remote"))
       throw new Error("Select a file on the extension host filesystem.");
     const kind = classifyLocalDataFile(target.fsPath);
@@ -655,7 +655,7 @@ export function activate(context: ExtensionContext): void {
       tree.refresh();
       await openSql(profile.id, duckdbFileQuery(target.fsPath, kind));
       await runQuery(false);
-      return;
+      return profile.id;
     }
 
     if (kind === "duckdb") await installDriver("duckdb");
@@ -678,6 +678,7 @@ export function activate(context: ExtensionContext): void {
     } else {
       await openSql(profile.id, "SELECT 1;\n");
     }
+    return profile.id;
   }
   register("datsumi.openFile", (uri?: vscode.Uri) => openLocalDataFile(uri));
   register("datsumi.openSqlite", async (uri?: vscode.Uri) => {
@@ -945,7 +946,7 @@ export function activate(context: ExtensionContext): void {
   });
   register("datsumi.newQuery", async (node?: ConnectionsTreeNode) => {
     const id = await chooseConnection(node);
-    if (!id) return;
+    if (!id) return undefined;
     const table = node?.resource;
     const text =
       table && (table.kind === "table" || table.kind === "view")
@@ -1135,7 +1136,7 @@ export function activate(context: ExtensionContext): void {
       "datsumi.databaseFile",
       new DatabaseCustomEditorProvider((uri) => openLocalDataFile(uri)),
     ),
-    ...registerAgentTools(connections, sqliteDriver),
+    ...registerAgentTools(connections),
     vscode.window.onDidChangeActiveTextEditor(updateStatus),
     vscode.workspace.onDidCloseTextDocument((document) => {
       if (document.uri.scheme === "untitled") editorConnections.delete(document.uri.toString());

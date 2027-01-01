@@ -13,6 +13,6 @@ VS Code's JavaScript extension APIs are portable, but extensions that use native
 
 ## Evidence and its limits
 
-`test-results/platform-audit.json` records verified artifacts. The installed/runtime and UI reports record actual local OS and VS Code versions. Native Windows/macOS execution cannot be proven by running their binaries on Linux; source and contract inspection plus official payload verification provide compatibility evidence, not fabricated native test results. Additional native desktop runs are follow-up tasks in TODO.md, not an upgrade certification gate for this unpublished project.
+`test-results/platform-audit.json` records verified artifacts. The installed/runtime and UI reports record actual local OS and VS Code versions. Native Windows/macOS execution cannot be proven by running their binaries on Linux; source and contract inspection plus official payload verification provide compatibility evidence, not fabricated native test results. Additional native desktop runs are follow-up tasks in TODO.md, not an upgrade certification gate for Datsumi.
 
 End users need neither npm nor a system Node/compiler. Native support runs on the extension host, including remote hosts. VS Code web/virtual/untrusted workspaces are outside the supported runtime.

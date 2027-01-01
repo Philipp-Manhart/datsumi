@@ -2,8 +2,8 @@ import { resolve } from "node:path";
 
 import type { ConnectionProfile } from "@datsumi/core";
 import type { ServerSession } from "@datsumi/driver-sql";
+import { createClient } from "@redis/client";
 import { MongoClient, BSON } from "mongodb";
-import { createClient } from "redis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { NoSqlDriverAdapter } from "../src/index";
@@ -77,31 +77,31 @@ describe("MongoDB worker", () => {
     const page = await mongo.browseData(ms, { resource: "records", limit: 2 });
     expect(page.records).toHaveLength(2);
     expect(page.cursor).toBeTruthy();
-    expect(page.records[0]!.text).toContain('"$numberLong":"9223372036854775807"');
-    expect(page.records[0]!.text).toContain('"$numberDecimal"');
-    expect(page.records[0]!.text).toContain('"$date"');
+    expect(page.records[0].text).toContain('"$numberLong":"9223372036854775807"');
+    expect(page.records[0].text).toContain('"$numberDecimal"');
+    expect(page.records[0].text).toContain('"$date"');
     const next = await mongo.browseData(ms, {
       resource: "records",
       limit: 2,
       cursor: page.cursor!,
     });
-    expect(next.records[0]!.id).not.toBe(page.records[0]!.id);
+    expect(next.records[0].id).not.toBe(page.records[0].id);
   });
   it("reviews without writes, commits optimistically, and rejects stale edits", async () => {
-    const record = (await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0]!;
+    const record = (await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0];
     const doc = BSON.EJSON.parse(record.text, { relaxed: false });
     doc.name = "edited";
     const text = BSON.EJSON.stringify(doc, { relaxed: false });
     const request = { resource: "records", id: record.id, original: record.text, text };
     await mongo.changeData(ms, request, false);
-    expect((await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0]!.text).toBe(
+    expect((await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0].text).toBe(
       record.text,
     );
     await mongo.changeData(ms, request, true);
     await expect(mongo.changeData(ms, request, true)).rejects.toThrow("changed");
   });
   it("rejects identity changes and executable/write pipelines", async () => {
-    const record = (await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0]!;
+    const record = (await mongo.browseData(ms, { resource: "records", limit: 1 })).records[0];
     await expect(
       mongo.changeData(
         ms,
@@ -154,6 +154,32 @@ describe("MongoDB worker", () => {
       }),
     ).rejects.not.toThrow("secret-bad");
   });
+  it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+    const read = await mongo.connect(profile("mongodb"), {
+      endpoint: mongoEndpoint,
+      username: "datsumi",
+      readOnly: true,
+      inspection: true,
+      password,
+    });
+    try {
+      expect((await mongo.listResources(read)).some((r) => r.id === "records")).toBe(true);
+      const query = { text: '{"collection":"records","filter":{}}', maxRows: 5, explain: false };
+      expect((await mongo.inspectQuery(read, query)).kind).toBe("table");
+      expect((await mongo.inspectQuery(read, { ...query, explain: true })).kind).toBe("value");
+      await expect(
+        mongo.inspectQuery(read, {
+          ...query,
+          text: '{"collection":"records","pipeline":[{"$out":"leak"}]}',
+        }),
+      ).rejects.toThrow(/write pipelines|Unsupported/);
+      await expect(
+        mongo.execute(read, { language: "custom", text: '{"collection":"records"}' }),
+      ).rejects.toThrow(/Inspection/);
+    } finally {
+      await mongo.disconnect(read);
+    }
+  });
 });
 describe("Redis worker", () => {
   it("scans keys and inspects typed values", async () => {
@@ -186,7 +212,7 @@ describe("Redis worker", () => {
   it("reviews and atomically edits strings preserving TTL", async () => {
     const record = (
       await redis.browseData(rs, { resource: "keys", filter: "fixture:string", limit: 100 })
-    ).records[0]!;
+    ).records[0];
     const before = await seedRedis.pTTL(record.id);
     const request = { resource: "keys", id: record.id, original: record.text, text: "changed" };
     await redis.changeData(rs, request, false);
@@ -201,7 +227,7 @@ describe("Redis worker", () => {
   it("atomically edits hashes and preserves TTL", async () => {
     const record = (
       await redis.browseData(rs, { resource: "keys", filter: "fixture:hash", limit: 100 })
-    ).records[0]!;
+    ).records[0];
     await redis.changeData(
       rs,
       { resource: "keys", id: record.id, original: record.text, text: '{"a":"new","c":"three"}' },
@@ -270,8 +296,8 @@ describe("Redis worker", () => {
       filter: "fixture:large-hash",
       limit: 100,
     });
-    expect(page.records[0]!.editable).toBe(false);
-    expect(page.records[0]!.text).toContain("inspection is limited");
+    expect(page.records[0].editable).toBe(false);
+    expect(page.records[0].text).toContain("inspection is limited");
   });
   it("limits large values and rejects bad authentication without leaking it", async () => {
     await seedRedis.set("fixture:large", "x".repeat(1024 * 1024 + 1));
@@ -280,8 +306,8 @@ describe("Redis worker", () => {
       filter: "fixture:large",
       limit: 100,
     });
-    expect(page.records[0]!.editable).toBe(false);
-    expect(page.records[0]!.text.length).toBeLessThan(1000);
+    expect(page.records[0].editable).toBe(false);
+    expect(page.records[0].text.length).toBeLessThan(1000);
     await expect(
       redis.connect(profile("redis"), {
         endpoint: redisEndpoint,
@@ -290,5 +316,28 @@ describe("Redis worker", () => {
         password: "secret-bad",
       }),
     ).rejects.not.toThrow("secret-bad");
+  });
+  it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+    const read = await redis.connect(profile("redis"), {
+      endpoint: redisEndpoint,
+      username: "",
+      readOnly: true,
+      inspection: true,
+      password,
+    });
+    try {
+      expect((await redis.listResources(read)).length).toBeGreaterThan(0);
+      const query = { text: '{"key":"fixture:hash"}', maxRows: 5, explain: false };
+      expect((await redis.inspectQuery(read, query)).kind).toBe("table");
+      expect((await redis.inspectQuery(read, { ...query, explain: true })).kind).toBe("value");
+      await expect(
+        redis.inspectQuery(read, { ...query, text: '{"key":"fixture:hash","extra":1}' }),
+      ).rejects.toThrow(/inspect a key/);
+      await expect(
+        redis.execute(read, { language: "custom", text: '{"key":"fixture:hash"}' }),
+      ).rejects.toThrow(/Inspection/);
+    } finally {
+      await redis.disconnect(read);
+    }
   });
 });

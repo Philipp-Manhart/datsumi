@@ -3,7 +3,7 @@
   "displayName": "Datsumi — SQL & NoSQL Database Client",
   "version": "0.3.0",
   "private": true,
-  "description": "SQL editor and database explorer for PostgreSQL, MySQL, SQLite, DuckDB, MongoDB and Redis. Review edits, compare results and trace foreign keys. Free and open source.",
+  "description": "Free, open-source SQL editor & database client for PostgreSQL, MySQL, SQLite, DuckDB, SQL Server, Oracle, ClickHouse, MongoDB & Redis. Edit tables with SQL review, view ER diagrams, and compare schemas.",
   "categories": [
     "Data Science",
     "Other",
@@ -11,11 +11,12 @@
   ],
   "keywords": [
     "clickhouse",
+    "csv",
     "database",
     "database client",
     "database explorer",
-    "database viewer",
     "duckdb",
+    "er diagram",
     "erd",
     "libsql",
     "mariadb",
@@ -25,12 +26,11 @@
     "neon",
     "nosql",
     "oracle",
+    "parquet",
     "postgres",
     "postgresql",
-    "query plan",
     "query runner",
     "redis",
-    "schema explorer",
     "sql",
     "sql client",
     "sql editor",
@@ -70,7 +70,6 @@
     "@datsumi/driver-sql": "workspace:*",
     "@datsumi/driver-sqlite": "workspace:*",
     "@datsumi/protocol": "workspace:*",
-    "csv-parse": "^7.0.3",
     "detect-libc": "2.1.2",
     "sql-formatter": "^15.9.0",
     "ssh2": "1.17.0"
@@ -911,7 +910,7 @@
             "type": "boolean",
             "default": false,
             "scope": "application",
-            "markdownDescription": "Allow AI assistants to list eligible SQLite IDs and request schema or read-only SQL access. Each operation requires approval. Results may reach your AI provider."
+            "markdownDescription": "Allow AI assistants to list eligible database connection IDs and request schema or read-only query access. Each operation requires approval. Results may reach your AI provider."
           },
           "datsumi.agent.allowProduction": {
             "type": "boolean",
@@ -974,7 +973,7 @@
         "toolReferenceName": "datsumiConnections",
         "canBeReferencedInPrompt": true,
         "icon": "$(database)",
-        "modelDescription": "List eligible SQLite connection IDs (metadata only; never includes credentials). Requires the user to enable datsumi.agent.enabled.",
+        "modelDescription": "List eligible database connection IDs (metadata only; never includes names, hosts, paths or credentials). Requires the user to enable datsumi.agent.enabled.",
         "userDescription": "List Datsumi database connections without exposing credentials.",
         "inputSchema": {
           "type": "object",
@@ -987,7 +986,7 @@
         "toolReferenceName": "datsumiSchema",
         "canBeReferencedInPrompt": true,
         "icon": "$(type-hierarchy)",
-        "modelDescription": "Inspect tables, views, columns, primary keys and foreign keys for a local SQLite connection with user approval.",
+        "modelDescription": "Inspect tables, views, columns, primary keys and foreign keys (or collections/keys for MongoDB and Redis) for a Datsumi connection with user approval.",
         "userDescription": "Inspect tables, columns and relationships in a Datsumi connection.",
         "inputSchema": {
           "type": "object",
@@ -1008,12 +1007,12 @@
       },
       {
         "name": "datsumi_run_readonly_query",
-        "displayName": "Datsumi: Run Read-Only SQL",
+        "displayName": "Datsumi: Run Read-Only Query",
         "toolReferenceName": "datsumiQuery",
         "canBeReferencedInPrompt": true,
         "icon": "$(play)",
-        "modelDescription": "Request a single read-only SELECT or WITH query on a local SQLite connection with user approval and bounded results. Write statements and production connections are blocked by default.",
-        "userDescription": "Run a single read-only SQL query through Datsumi.",
+        "modelDescription": "Request a single read-only SELECT or WITH query on a SQL connection, or a read-only JSON query for MongoDB/Redis, with user approval and bounded results. Write statements and production connections are blocked by default.",
+        "userDescription": "Run a single read-only query through Datsumi.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -1027,7 +1026,7 @@
             },
             "sql": {
               "type": "string",
-              "description": "A single read-only SQL query (SELECT/WITH)."
+              "description": "A single read-only SQL query (SELECT/WITH), or JSON for MongoDB ({collection, filter/pipeline, ...}) or Redis ({key})."
             },
             "maxRows": {
               "type": "integer",
@@ -1040,12 +1039,12 @@
       },
       {
         "name": "datsumi_explain_query",
-        "displayName": "Datsumi: Explain SQL Query Plan",
+        "displayName": "Datsumi: Explain Query Plan",
         "toolReferenceName": "datsumiExplain",
         "canBeReferencedInPrompt": true,
         "icon": "$(list-tree)",
-        "modelDescription": "Inspect the EXPLAIN / EXPLAIN QUERY PLAN output for a single read-only SELECT or WITH query on a local SQLite connection.",
-        "userDescription": "Explain a read-only SQL query plan through Datsumi.",
+        "modelDescription": "Inspect the read-only query plan for a SQL connection (SELECT/WITH) or MongoDB/Redis JSON query with user approval.",
+        "userDescription": "Explain a read-only query plan through Datsumi.",
         "inputSchema": {
           "type": "object",
           "required": [
@@ -1059,7 +1058,7 @@
             },
             "sql": {
               "type": "string",
-              "description": "A single read-only SELECT or WITH SQL query to explain."
+              "description": "A single read-only SQL query (SELECT/WITH) or MongoDB/Redis JSON query to explain."
             }
           }
         }
@@ -1117,7 +1116,7 @@
   ],
   "icon": "resources/datsumi.png",
   "galleryBanner": {
-    "color": "#101827",
+    "color": "#142326",
     "theme": "dark"
   },
   "engines": {

@@ -7,6 +7,7 @@ import {
 import * as vscode from "vscode";
 
 import type { ConnectionManager } from "../connections/ConnectionManager";
+import { copySelection } from "./ClipboardBuffer";
 import { initializeResultsWebview } from "./webview";
 export class DataPanel implements vscode.Disposable {
   private readonly panel: vscode.WebviewPanel;
@@ -64,7 +65,7 @@ export class DataPanel implements vscode.Disposable {
           return;
         }
         if (message.type === "data/copy") {
-          await vscode.env.clipboard.writeText(message.text);
+          await copySelection(message.text, vscode.env.clipboard);
           return;
         }
         if (message.type === "data/query") {

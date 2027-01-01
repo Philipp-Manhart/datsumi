@@ -1,10 +1,10 @@
-# First-publication acceptance
+# Release acceptance
 
-This is an unpublished project. Do not require upgrade certification or a previous private VSIX before validating a fresh installation.
+Validate each fresh installation independently of previous versions.
 
 The implementation gates are formatting, lint, types, unit/component and disposable database tests, native VS Code workflows, real rendered-webview keyboard/accessibility-tree checks, dependency/secret scans, verified platform archives, current/minimum fresh VSIX installation, notices and package verification. See [testing](testing.md) and the generated test-results reports.
 
-The local gate records **localChecksPassed** and an exact artifact identity. Publication approval is separate: the maintainer confirms publisher ownership and copy, public documentation is reachable, private security reporting is enabled, and the reviewed source/artifact hashes match. [PUBLISHING.md](../PUBLISHING.md) gives the exact workflow. No script publishes or changes visibility automatically.
+The local gate records **localChecksPassed** and an exact artifact identity. Publication approval is separate: the maintainer confirms publisher ownership and copy, public documentation is reachable, private security reporting is enabled, and the reviewed source/artifact hashes match. [PUBLISHING.md](../PUBLISHING.md) gives the exact workflow. The local release check does not publish. The optional release watcher and the Marketplace workflow handle publication.
 
 Datsumi is designed for Windows, macOS and Linux desktop VS Code. The [platform audit](platform-audit.md) records what can be established from source/contract tests and official native payloads on the available machine. Tests must never claim foreign native execution took place when it did not. Extra desktop runs and human assistive-technology feedback are useful follow-ups, not fictitious completed certifications.
 

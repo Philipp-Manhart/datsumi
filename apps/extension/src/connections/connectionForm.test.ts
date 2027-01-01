@@ -167,7 +167,7 @@ it.each(["libsql", "turso"] as const)("separates %s tokens from profile settings
 });
 
 it("never prefills credentials while duplicating or editing a profile", () => {
-  const values = profileFormValues({
+  const prefill = profileFormValues({
     id: "id",
     name: "Source",
     driverId: "postgres",
@@ -183,7 +183,7 @@ it("never prefills credentials while duplicating or editing a profile", () => {
       password: "must-not-copy",
     },
   });
-  expect(values.password).toBe("");
-  expect(values.credentialMode).toBe("session");
-  expect(JSON.stringify(values)).not.toContain("must-not-copy");
+  expect(prefill.password).toBe("");
+  expect(prefill.credentialMode).toBe("session");
+  expect(JSON.stringify(prefill)).not.toContain("must-not-copy");
 });

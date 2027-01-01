@@ -187,6 +187,81 @@ export function assertSafeReadOnlySql(sql: string): string {
   return trimmed;
 }
 
+const MONGO_KEYS = new Set(["collection", "filter", "projection", "sort", "pipeline"]);
+const MONGO_PIPELINE_STAGES = new Set([
+  "$match",
+  "$project",
+  "$sort",
+  "$limit",
+  "$skip",
+  "$group",
+  "$unwind",
+  "$count",
+  "$addFields",
+]);
+const FORBIDDEN_MONGO_OPERATORS = new Set(["$where", "$function", "$accumulator"]);
+
+function assertSafeMongoValue(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) assertSafeMongoValue(item);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value)) {
+    if (FORBIDDEN_MONGO_OPERATORS.has(key)) {
+      throw new Error(`Operator "${key}" is blocked in read-only AI agent queries.`);
+    }
+    assertSafeMongoValue(entry);
+  }
+}
+
+export function assertSafeNoSqlQuery(driverId: "mongodb" | "redis", input: string): string {
+  if (typeof input !== "string" || input.includes("\0")) throw new Error("Invalid query text.");
+  const trimmed = input.trim();
+  if (!trimmed) throw new Error("Provide a read-only JSON query.");
+  if (Buffer.byteLength(trimmed, "utf8") > MAX_SQL_BYTES) {
+    throw new Error("Query exceeds the 32 KiB limit for AI agent tools.");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error("Provide a valid JSON object for NoSQL read-only inspection.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Provide a JSON object for NoSQL read-only inspection.");
+  }
+  const spec = parsed as Record<string, unknown>;
+  if (driverId === "redis") {
+    const keys = Object.keys(spec);
+    if (keys.length !== 1 || keys[0] !== "key" || typeof spec.key !== "string" || !spec.key) {
+      throw new Error('Use {"key":"name"} to inspect a Redis key.');
+    }
+    return trimmed;
+  }
+  assertSafeMongoValue(spec);
+  if (
+    typeof spec.collection !== "string" ||
+    !spec.collection.trim() ||
+    Object.keys(spec).some((key) => !MONGO_KEYS.has(key))
+  ) {
+    throw new Error("Expected a MongoDB collection and read-only filter or pipeline.");
+  }
+  if (spec.pipeline !== undefined) {
+    if (
+      !Array.isArray(spec.pipeline) ||
+      spec.pipeline.some((stage: unknown) => {
+        if (!stage || typeof stage !== "object" || Array.isArray(stage)) return true;
+        const stageKeys = Object.keys(stage);
+        return stageKeys.length !== 1 || !MONGO_PIPELINE_STAGES.has(stageKeys[0]!);
+      })
+    ) {
+      throw new Error("Unsupported MongoDB inspection pipeline stage.");
+    }
+  }
+  return trimmed;
+}
+
 export function assertAgentAccess({
   enabled,
   allowProduction,

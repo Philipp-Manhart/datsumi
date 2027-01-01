@@ -1,4 +1,4 @@
-import type { CellValue } from "./index";
+import type { CellValue, TableInfo } from "./index";
 
 /** Clipboard values contain data only, never display labels or shortened previews. */
 export function clipboardValue(value: CellValue): string {
@@ -68,7 +68,7 @@ export function uniqueColumnNames(columns: readonly string[]): string[] {
 
 /** Generate SQL for the source engine. Reject values that cannot be represented safely. */
 export function clipboardSqlInserts(
-  tableName: string,
+  table: string | Pick<TableInfo, "name" | "schema"> | undefined,
   columns: readonly string[],
   rows: readonly (readonly CellValue[])[],
   driver = "sqlite",
@@ -127,7 +127,13 @@ export function clipboardSqlInserts(
     const escaped = postgres || driver === "clickhouse" ? text.replaceAll("\\", "\\\\") : text;
     return (sqlServer ? "N" : postgres ? "E" : "") + "'" + escaped.replaceAll("'", "''") + "'";
   }
-  const target = identifier(tableName.trim() || "results");
+  const name = typeof table === "string" ? table : table?.name;
+  const schema = typeof table === "string" ? undefined : table?.schema;
+  // Server table labels include the schema. Either identifier may itself contain dots.
+  const target =
+    schema && name?.startsWith(schema + ".")
+      ? identifier(schema) + "." + identifier(name.slice(schema.length + 1))
+      : identifier(name || "results");
   const names = columns.map(identifier).join(", ");
   return rows
     .map(

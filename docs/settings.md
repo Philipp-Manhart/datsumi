@@ -33,4 +33,4 @@ Connection access is separate from global Settings. SQLite/DuckDB file read-only
 
 ## AI assistant access
 
-In User Settings, enable `datsumi.agent.enabled` to let an assistant list eligible SQLite connection IDs. You approve each schema, SQL or plan request separately. `datsumi.agent.maxRows` defaults to 50 and accepts 1–200. Keep `datsumi.agent.allowProduction` off to exclude connections labeled production. See [Privacy](https://github.com/Philipp-Manhart/datsumi/blob/main/PRIVACY.md) before sharing database content.
+In User Settings, enable `datsumi.agent.enabled` to let an assistant list eligible database connection IDs. You approve each schema, read-only query or plan request separately. `datsumi.agent.maxRows` defaults to 50 and accepts 1–200. Keep `datsumi.agent.allowProduction` off to exclude connections labeled production. See [Privacy](https://github.com/Philipp-Manhart/datsumi/blob/main/PRIVACY.md) before sharing database content.

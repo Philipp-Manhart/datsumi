@@ -104,11 +104,11 @@ describe("SQLite worker driver", () => {
 });
 
 it("does not forward parent tokens or Node preload configuration to SQLite workers", async () => {
-  const path = join(directory, "environment-worker.cjs");
+  const workerPath = join(directory, "environment-worker.cjs");
   const preload = join(directory, "private-preload.cjs");
   writeFileSync(preload, "globalThis.privatePreloadExecuted = true;");
   writeFileSync(
-    path,
+    workerPath,
     `process.on('message', ({id}) => process.send({id, result: {token: process.env.DATSUMI_PRIVATE_TEST_TOKEN, options: process.env.NODE_OPTIONS, preload: globalThis.privatePreloadExecuted}})); process.on('disconnect', () => process.exit(0));`,
   );
   const previousToken = process.env.DATSUMI_PRIVATE_TEST_TOKEN;
@@ -117,7 +117,7 @@ it("does not forward parent tokens or Node preload configuration to SQLite worke
   try {
     process.env.DATSUMI_PRIVATE_TEST_TOKEN = "environment-canary";
     process.env.NODE_OPTIONS = `--require=${preload}`;
-    session = new SqliteSession(path, {});
+    session = new SqliteSession(workerPath, {});
   } finally {
     if (previousToken === undefined) delete process.env.DATSUMI_PRIVATE_TEST_TOKEN;
     else process.env.DATSUMI_PRIVATE_TEST_TOKEN = previousToken;

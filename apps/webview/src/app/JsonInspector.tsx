@@ -1,5 +1,5 @@
 /* oxlint-disable react-perf/jsx-no-new-function-as-prop -- Tree actions carry a JSON pointer. */
-import { formatJson, jsonEntries, type JsonEntry } from "@datsumi/core";
+import { formatJson, jsonEntries, type JsonEntry } from "@datsumi/core/json";
 import { useState } from "react";
 
 import { displayValue } from "./documentValues";

@@ -1,5 +1,5 @@
-import { formatJson } from "@datsumi/core";
 import type { CellValue } from "@datsumi/core";
+import { formatJson } from "@datsumi/core/json";
 import { viewPreferencesSchema, webviewRequestSchema } from "@datsumi/protocol";
 import * as vscode from "vscode";
 
@@ -9,6 +9,7 @@ import { saveResult } from "../data/files";
 import { resultSettings, defaultPageSize, userSetting } from "../settings";
 import { productionRisk } from "../sql/production";
 import type { QueryHistory } from "../sql/QueryHistory";
+import { copySelection } from "./ClipboardBuffer";
 import { compareResults } from "./compareResults";
 import {
   reviewProjection,
@@ -125,7 +126,9 @@ export class QueryResultsViewProvider implements vscode.WebviewViewProvider, vsc
             void this.copy(message);
             return;
           case "data/copy":
-            void vscode.env.clipboard.writeText(message.text);
+            void copySelection(message.text, vscode.env.clipboard).catch((error) =>
+              vscode.window.showErrorMessage(String(error)),
+            );
             return;
           case "data/export": {
             const result =

@@ -74,7 +74,7 @@
   },
   "overrides": {
     "@azure/identity": "4.14.1",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "parse5": "8.1.1"
   },
   "packageManager": "bun@1.4.2"

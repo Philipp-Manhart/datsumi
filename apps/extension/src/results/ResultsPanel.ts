@@ -3,9 +3,9 @@ import {
   clipboardMarkdown,
   clipboardSqlInserts,
   clipboardTsv,
-  formatJson,
 } from "@datsumi/core";
 import type { QueryResult, TableFilter, TableInfo } from "@datsumi/core";
+import { formatJson } from "@datsumi/core/json";
 import { quoteName, qualifiedName, parseResource, selectSql } from "@datsumi/driver-sql/dialect";
 import {
   viewPreferencesSchema,
@@ -20,6 +20,7 @@ import type { ConnectionManager } from "../connections/ConnectionManager";
 import { saveEditDraft } from "../data/editDraft";
 import { exportPath, importRows, saveResult } from "../data/files";
 import { resultSettings, defaultPageSize } from "../settings";
+import { ClipboardBuffer, copySelection } from "./ClipboardBuffer";
 import type { DraftStore } from "./DraftStore";
 import { editingFeedback } from "./editingFeedback";
 import { initializeResultsWebview } from "./webview";
@@ -215,11 +216,8 @@ export class ResultsPanel implements vscode.Disposable {
         cancellable: true,
       },
       async (progress, token) => {
-        const parts: string[] = [];
-        const jsonRows: import("@datsumi/core").CellValue[][] = [];
-        let names: string[] = [],
-          count = 0,
-          bytes = 0;
+        const buffer = new ClipboardBuffer();
+        let count = 0;
         for (let offset = 0; ; offset += 500) {
           if (token.isCancellationRequested || this.disposed)
             throw new Error("Copy cancelled. The clipboard was unchanged.");
@@ -239,32 +237,35 @@ export class ResultsPanel implements vscode.Disposable {
             message.columns.some((index) => index >= table.columns.length)
           )
             throw new Error("Invalid clipboard columns.");
-          names = message.columns.map((index) => table.columns[index]!);
+          const names = message.columns.map((index) => table.columns[index]!);
           const rows = table.rows.map((row) => message.columns.map((index) => row[index] ?? null));
-          const text =
-            message.format === "tsv"
-              ? clipboardTsv(names, rows, offset === 0 && message.headers)
-              : message.format === "markdown"
-                ? offset === 0
-                  ? clipboardMarkdown(names, rows)
-                  : clipboardMarkdown(names, rows).split("\n").slice(2).join("\n")
-                : message.format === "sql"
-                  ? clipboardSqlInserts(
-                      this.state.tableInfo?.name ?? "results",
-                      names,
-                      rows,
-                      this.state.driverName,
-                    )
-                  : message.format === "jsonRows"
-                    ? clipboardJsonObjects(names, rows).slice(1, -1).trim()
-                    : JSON.stringify(rows);
-          bytes += Buffer.byteLength(text) + 2;
-          if (bytes > 64 * 1024 * 1024)
-            throw new Error(
-              "The selection exceeds the 64 MiB clipboard budget. Nothing was copied. Narrow the query or export the data.",
-            );
-          if (message.format === "json") jsonRows.push(...rows);
-          else if (text) parts.push(text);
+          if (message.format === "json" || message.format === "jsonRows") {
+            if (offset === 0)
+              buffer.append(
+                message.format === "json"
+                  ? '{"columns":' + JSON.stringify(names) + ',"rows":['
+                  : "[",
+              );
+            if (rows.length) {
+              if (count) buffer.append(",\n");
+              const pageText =
+                message.format === "json"
+                  ? JSON.stringify(rows)
+                  : clipboardJsonObjects(names, rows);
+              buffer.append(pageText.slice(1, -1));
+            }
+          } else {
+            if (count && rows.length) buffer.append(message.format === "tsv" ? "\r\n" : "\n");
+            if (message.format === "tsv")
+              buffer.append(clipboardTsv(names, rows, offset === 0 && message.headers));
+            else if (message.format === "markdown") {
+              const markdown = clipboardMarkdown(names, rows);
+              buffer.append(offset === 0 ? markdown : markdown.split("\n").slice(2).join("\n"));
+            } else
+              buffer.append(
+                clipboardSqlInserts(this.state.tableInfo, names, rows, this.state.driverName),
+              );
+          }
           count += rows.length;
           progress.report({ message: `${count.toLocaleString()} rows` });
           if (!page.hasMore) break;
@@ -273,13 +274,9 @@ export class ResultsPanel implements vscode.Disposable {
         }
         if (token.isCancellationRequested || this.disposed)
           throw new Error("Copy cancelled. The clipboard was unchanged.");
-        await vscode.env.clipboard.writeText(
-          message.format === "json"
-            ? JSON.stringify({ columns: names, rows: jsonRows }, null, 2)
-            : message.format === "jsonRows"
-              ? "[" + parts.join(",\n") + "]"
-              : parts.join(message.format === "tsv" ? "\r\n" : "\n"),
-        );
+        if (message.format === "json") buffer.append("]}");
+        else if (message.format === "jsonRows") buffer.append("]");
+        await vscode.env.clipboard.writeText(buffer.toString());
       },
     );
   }
@@ -290,7 +287,7 @@ export class ResultsPanel implements vscode.Disposable {
       return;
     }
     if (message.type === "data/copy") {
-      await vscode.env.clipboard.writeText(message.text);
+      await copySelection(message.text, vscode.env.clipboard);
       return;
     }
     if (this.state.busy) return;
@@ -314,18 +311,19 @@ export class ResultsPanel implements vscode.Disposable {
         const result = this.state.result;
         if (!info?.editable || result?.kind !== "table") return;
         const row = result.rows[message.row],
-          column = result.columns[message.column];
+          column = result.columns[message.column],
+          value = row?.[message.column];
         if (
           !row ||
           !column ||
-          typeof row[message.column] !== "string" ||
+          typeof value !== "string" ||
           info.columns.find((c) => c.name === column)?.generated
         )
           return;
         const original = Object.fromEntries(
           result.columns.map((name, i) => [name, row[i] ?? null]),
         );
-        await this.actions?.json?.(row[message.column] as string, async (text) => {
+        await this.actions?.json?.(value, async (text) => {
           if (this.disposed || this.state.result !== result)
             throw new Error("The source data page changed or closed. Reopen Edit JSON.");
           const staged = [...(this.state.staged ?? [])];
@@ -621,6 +619,7 @@ export class ResultsPanel implements vscode.Disposable {
         .then((choice) => {
           if (choice === "Reopen draft")
             return this.actions?.restoreDraft?.(this.connectionId, info, changes);
+          return undefined;
         });
     }
     this.cancellation?.cancel();

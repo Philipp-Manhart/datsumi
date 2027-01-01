@@ -1,9 +1,15 @@
-import type { SqliteDriver, SqliteSession } from "@datsumi/driver-sqlite";
+import type { ConnectionProfile } from "@datsumi/core";
+import { inspectionSql } from "@datsumi/driver-sql/inspection";
 import * as vscode from "vscode";
 
 import type { ConnectionManager } from "../connections/ConnectionManager";
 import { userSetting } from "../settings";
-import { assertAgentAccess, assertSafeReadOnlySql, formatAgentQueryResult } from "./readOnlyGuard";
+import {
+  assertAgentAccess,
+  assertSafeNoSqlQuery,
+  assertSafeReadOnlySql,
+  formatAgentQueryResult,
+} from "./readOnlyGuard";
 
 interface SchemaInput {
   connectionId: string;
@@ -15,17 +21,63 @@ interface QueryInput {
   maxRows?: number;
 }
 
+class ResponseSizeError extends Error {}
+
 function jsonToolResult(payload: unknown) {
   const text = JSON.stringify(payload);
   if (Buffer.byteLength(text) > 64000)
-    throw new Error("Agent response exceeds 64,000 bytes. Narrow the request.");
+    throw new ResponseSizeError("Agent response exceeds 64,000 bytes. Narrow the request.");
   return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(text)]);
 }
 
-export function registerAgentTools(
-  connections: ConnectionManager,
-  driver: SqliteDriver,
-): vscode.Disposable[] {
+function isLocalFileDriver(driverId: string): boolean {
+  return driverId === "sqlite" || driverId === "duckdb";
+}
+
+function isNoSqlDriverId(driverId: string): driverId is "mongodb" | "redis" {
+  return driverId === "mongodb" || driverId === "redis";
+}
+
+function isEligibleProfile(profile: ConnectionProfile): boolean {
+  if (isLocalFileDriver(profile.driverId)) {
+    return (
+      typeof profile.configuration.path === "string" &&
+      profile.configuration.path.length > 0 &&
+      profile.configuration.path !== ":memory:"
+    );
+  }
+  return true;
+}
+
+function formatEndpoint(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    return `${parsed.protocol}//${parsed.host}${parsed.pathname}`;
+  } catch {
+    return raw.replace(/\/\/[^/@]*@/, "//");
+  }
+}
+
+function targetDetail(profile: ConnectionProfile): string {
+  const config = profile.configuration;
+  let target: string;
+  if (typeof config.path === "string") {
+    target = config.path;
+  } else if (typeof config.endpoint === "string") {
+    target = formatEndpoint(config.endpoint);
+  } else if (typeof config.host === "string") {
+    const port = typeof config.port === "number" ? `:${config.port}` : "";
+    const database =
+      typeof config.database === "string" && config.database ? `/${config.database}` : "";
+    target = `${config.host}${port}${database}`;
+  } else {
+    target = profile.name;
+  }
+  const ssh = profile.ssh ? ` (via SSH ${profile.ssh.host}:${profile.ssh.port})` : "";
+  return `${profile.driverId}: ${target}${ssh}`;
+}
+
+export function registerAgentTools(connections: ConnectionManager): vscode.Disposable[] {
   if (typeof vscode.lm?.registerTool !== "function") return [];
   function check(environment?: string) {
     if (!vscode.workspace.isTrusted)
@@ -37,51 +89,44 @@ export function registerAgentTools(
     });
   }
   const environment = (id: string) => connections.viewText("environment:" + id);
-  function allowed(id: string) {
+  function allowed(id: string): ConnectionProfile {
     check();
     const profile = connections.get(id);
     check(environment(profile.id));
-    if (profile.driverId !== "sqlite" || typeof profile.configuration.path !== "string")
-      throw new Error("Agent access requires a local SQLite database.");
+    if (!isEligibleProfile(profile))
+      throw new Error("In-memory local databases are unavailable to agent tools.");
     return profile;
   }
   async function inspect(
     id: string,
     description: string,
     token: vscode.CancellationToken,
-    read: (session: SqliteSession, signal: vscode.CancellationToken) => Promise<unknown>,
+    read: Parameters<ConnectionManager["withInspection"]>[2],
   ) {
     const profile = allowed(id);
-    const path = profile.configuration.path;
+    const target = targetDetail(profile);
     const answer = await vscode.window.showWarningMessage(
-      "Share SQLite data with the AI assistant?",
+      "Share database data with the AI assistant?",
       {
         modal: true,
-        detail: [String(path), environment(id) ?? "unspecified", description].join("\n\n"),
+        detail: [target, environment(id) || "unspecified", description].join("\n\n"),
       },
       "Allow once",
     );
-    if (
-      answer !== "Allow once" ||
-      token.isCancellationRequested ||
-      allowed(id).configuration.path !== path
-    )
+    if (answer !== "Allow once" || token.isCancellationRequested || allowed(id) !== profile)
       throw new Error("Agent request cancelled.");
     const source = new vscode.CancellationTokenSource();
     const cancellation = token.onCancellationRequested(() => source.cancel());
     const timer = setTimeout(() => source.cancel(), 10000);
     try {
-      const session = await driver.connect(profile, { path, readOnly: true }, source.token);
-      try {
-        return jsonToolResult(await read(session, source.token));
-      } finally {
-        await driver.disconnect(session);
-      }
-    } catch {
+      const payload = await connections.withInspection(profile, source.token, read);
+      return jsonToolResult(payload);
+    } catch (error) {
+      if (error instanceof ResponseSizeError) throw error;
       throw new Error(
         source.token.isCancellationRequested
           ? "Agent request cancelled or timed out."
-          : "SQLite inspection failed. Narrow the request or check the database locally.",
+          : "Database inspection failed. Narrow the request or check the database locally.",
       );
     } finally {
       clearTimeout(timer);
@@ -94,12 +139,27 @@ export function registerAgentTools(
     token: vscode.CancellationToken,
     explain: boolean,
   ) {
-    allowed(connectionId);
-    const safe = assertSafeReadOnlySql(sql);
-    const text = explain && !/^EXPLAIN\b/i.test(safe) ? "EXPLAIN QUERY PLAN " + safe : safe;
-    const limit = Math.min(userSetting<number>("agent.maxRows", 50), maxRows ?? 200, 200);
-    return inspect(connectionId, text, token, async (session, signal) => {
-      const result = await driver.execute(session, { language: "sql", text }, signal);
+    const profile = allowed(connectionId);
+    const safe =
+      profile.driverId === "sqlite"
+        ? assertSafeReadOnlySql(sql)
+        : isNoSqlDriverId(profile.driverId)
+          ? assertSafeNoSqlQuery(profile.driverId, sql)
+          : inspectionSql(profile.driverId, sql);
+    const sqliteText =
+      profile.driverId === "sqlite" && explain && !/^EXPLAIN\b/i.test(safe)
+        ? "EXPLAIN QUERY PLAN " + safe
+        : safe;
+    const description =
+      profile.driverId === "sqlite" ? sqliteText : explain ? `EXPLAIN\n${safe}` : safe;
+    const limit = Math.max(
+      1,
+      Math.min(userSetting<number>("agent.maxRows", 50), maxRows ?? 200, 200),
+    );
+    return inspect(connectionId, description, token, async (driver, session, signal) => {
+      const result = driver.inspectQuery
+        ? await driver.inspectQuery(session, { text: safe, explain, maxRows: limit }, signal)
+        : await driver.execute(session, { language: "sql", text: sqliteText }, signal);
       return formatAgentQueryResult(result, limit);
     });
   }
@@ -111,11 +171,17 @@ export function registerAgentTools(
           .all()
           .filter(
             (p) =>
-              p.driverId === "sqlite" &&
+              isEligibleProfile(p) &&
               (environment(p.id) !== "production" || userSetting("agent.allowProduction", false)),
           );
         return jsonToolResult({
-          connections: items.map((p) => ({ id: p.id, driver: "sqlite", readOnly: true })),
+          connections: items.map((p) => ({
+            id: p.id,
+            driver: p.driverId,
+            family: p.family,
+            queryLanguage: isNoSqlDriverId(p.driverId) ? "json" : "sql",
+            readOnly: true,
+          })),
         });
       },
     }),
@@ -124,25 +190,50 @@ export function registerAgentTools(
         const filter = input.tableFilter?.trim().toLowerCase();
         return inspect(
           input.connectionId,
-          "Share table and column names, data types, and relationships",
+          "Share schema metadata (tables, columns, relationships, or collections/keys)",
           token,
-          async (session, signal) => {
-            const tables = (await driver.schema(session, signal)).filter(
-              (t) => !filter || t.name.toLowerCase().includes(filter),
+          async (driver, session, signal) => {
+            if (driver.schema) {
+              const tables = (await driver.schema(session, signal)).filter(
+                (t) =>
+                  !filter ||
+                  t.name.toLowerCase().includes(filter) ||
+                  (t.schema?.toLowerCase().includes(filter) ?? false),
+              );
+              return {
+                totalTables: tables.length,
+                truncated: tables.length > 100,
+                tables: tables.slice(0, 100).map((t) => ({
+                  ...(t.schema ? { schema: t.schema } : {}),
+                  name: t.name,
+                  kind: t.kind,
+                  columns: t.columns.map(({ name, type, primaryKey, notNull }) => ({
+                    name,
+                    type,
+                    primaryKey,
+                    notNull,
+                  })),
+                  foreignKeys: t.foreignKeys,
+                })),
+              };
+            }
+            if (!driver.listResources) {
+              throw new Error("Schema inspection is unavailable for this connection.");
+            }
+            const resources = (await driver.listResources(session, undefined, signal)).filter(
+              (r) =>
+                !filter ||
+                r.label.toLowerCase().includes(filter) ||
+                r.id.toLowerCase().includes(filter),
             );
             return {
-              totalTables: tables.length,
-              truncated: tables.length > 100,
-              tables: tables.slice(0, 100).map((t) => ({
-                name: t.name,
-                kind: t.kind,
-                columns: t.columns.map(({ name, type, primaryKey, notNull }) => ({
-                  name,
-                  type,
-                  primaryKey,
-                  notNull,
-                })),
-                foreignKeys: t.foreignKeys,
+              totalResources: resources.length,
+              truncated: resources.length > 100,
+              resources: resources.slice(0, 100).map(({ id, label, kind, description }) => ({
+                id,
+                label,
+                kind,
+                ...(description ? { description } : {}),
               })),
             };
           },

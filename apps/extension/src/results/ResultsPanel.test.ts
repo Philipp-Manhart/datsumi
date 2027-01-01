@@ -136,6 +136,14 @@ describe("table webview host", () => {
     );
     expect(mock.clipboard).toHaveBeenCalledTimes(1);
 
+    mock.receive?.({ type: "table/copy", columns: [0, 1], headers: false, format: "json" });
+    await vi.waitFor(() => expect(mock.clipboard).toHaveBeenCalledTimes(2));
+    const json = mock.clipboard.mock.calls[1]![0];
+    expect(JSON.parse(json)).toEqual({ columns: ["id", "name"], rows });
+    expect(json.length).toBeLessThan(JSON.stringify({ columns: ["id", "name"], rows }).length + 4);
+    mock.receive?.({ type: "table/copy", columns: [0], headers: false, format: "jsonRows" });
+    await vi.waitFor(() => expect(mock.clipboard).toHaveBeenCalledTimes(3));
+    expect(JSON.parse(mock.clipboard.mock.calls[2]![0])).toEqual(rows.map(([id]) => ({ id })));
     panel.dispose();
   });
   it("owns the table scope, validates messages and requires an exact reviewed edit batch", async () => {

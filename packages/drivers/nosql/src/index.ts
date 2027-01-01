@@ -6,6 +6,7 @@ import type {
   DataChange,
   DatabaseResource,
   QueryRequest,
+  InspectionRequest,
   QueryResult,
 } from "@datsumi/core";
 import type { DatabaseDriver } from "@datsumi/driver-api";
@@ -32,7 +33,9 @@ export class NoSqlDriverAdapter implements DatabaseDriver<unknown, ServerSession
     signal?: DriverCancellation,
   ): Promise<ServerSession> {
     if (signal?.isCancellationRequested) throw new Error("Connection cancelled.");
-    const session = new ServerSession(await this.resolveWorker(), configuration);
+    const worker = await this.resolveWorker();
+    if (signal?.isCancellationRequested) throw new Error("Connection cancelled.");
+    const session = new ServerSession(worker, configuration);
     const listener = signal?.onCancellationRequested(() => {
       void session.terminate(new Error("Connection cancelled."));
     });
@@ -46,6 +49,13 @@ export class NoSqlDriverAdapter implements DatabaseDriver<unknown, ServerSession
       listener?.dispose();
     }
   }
+  inspectQuery(
+    session: ServerSession,
+    request: InspectionRequest,
+    signal?: DriverCancellation,
+  ): Promise<QueryResult> {
+    return session.call("inspectQuery", request, signal);
+  }
   execute(
     session: ServerSession,
     request: QueryRequest,
@@ -53,8 +63,12 @@ export class NoSqlDriverAdapter implements DatabaseDriver<unknown, ServerSession
   ): Promise<QueryResult> {
     return session.call("execute", request, signal);
   }
-  listResources(session: ServerSession, parent?: string): Promise<DatabaseResource[]> {
-    return session.call("resources", parent);
+  listResources(
+    session: ServerSession,
+    parent?: string,
+    signal?: DriverCancellation,
+  ): Promise<DatabaseResource[]> {
+    return session.call("resources", parent, signal);
   }
   browseData(session: ServerSession, request: DataPageRequest): Promise<DataPage> {
     return session.call("browseData", request);

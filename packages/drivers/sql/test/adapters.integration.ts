@@ -37,6 +37,24 @@ for (const id of ["postgres", "mysql", "mariadb", "mssql"] as const) {
     const parent = qualifiedName(id, "datsumi_parent", schema),
       child = qualifiedName(id, "datsumi_child", schema);
     const query = (text: string) => driver.execute(session, { language: "sql", text });
+    it("isolates agent schema, read and plan requests and rejects editor operations", async () => {
+      const read = await driver.connect(profile, { ...config, readOnly: true, inspection: true });
+      try {
+        expect((await driver.schema(read)).length).toBeGreaterThan(0);
+        const query = { text: "SELECT 1 AS n", maxRows: 5, explain: false };
+        expect((await driver.inspectQuery(read, query)).kind).toBe("table");
+        const plan = await driver.inspectQuery(read, { ...query, explain: true });
+        expect(["table", ...(["oracle"].includes(id) ? ["value"] : [])]).toContain(plan.kind);
+        await expect(
+          driver.inspectQuery(read, { ...query, text: "DELETE FROM example" }),
+        ).rejects.toThrow(/read-only/);
+        await expect(driver.execute(read, { language: "sql", text: "SELECT 1" })).rejects.toThrow(
+          /Inspection/,
+        );
+      } finally {
+        await driver.disconnect(read);
+      }
+    });
     it("retains the entire result beyond 10000 rows when requested for clipboard use", async () => {
       const digits = Array.from({ length: 10 }, (_, n) => `SELECT ${n} AS n`).join(" UNION ALL ");
       const text = `SELECT ${id === "mssql" ? "TOP(12001) " : ""}a.n + b.n*10 + c.n*100 + d.n*1000 + e.n*10000 AS n FROM (${digits}) a CROSS JOIN (${digits}) b CROSS JOIN (${digits}) c CROSS JOIN (${digits}) d CROSS JOIN (${digits}) e ORDER BY n${id === "mssql" ? "" : " LIMIT 12001"}`;
